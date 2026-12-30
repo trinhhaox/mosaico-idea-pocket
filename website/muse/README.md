@@ -65,6 +65,8 @@ Bản cộng đồng của Mosaico Pocket 1.3.2, có thêm ứng dụng **Muse A
 4. Trong app Muse, thêm thiết bị tên `MuseGadget-EMO1-…`. Xác nhận trên mạch khi được hỏi.
 5. Chạm đúp màn hình rồi nói.
 
+Bạn cũng có thể gọi "Hi Sofia", "Hi Mosaico" hoặc "Hi Muse" để bắt đầu. Tính năng này đang thử nghiệm.
+
 ## Dữ liệu của bạn
 
 - Khi đang trò chuyện, giọng nói của bạn được gửi tới tài khoản Muse của chính bạn.
