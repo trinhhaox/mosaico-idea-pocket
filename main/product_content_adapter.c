@@ -36,7 +36,6 @@
 #include "freertos/idf_additions.h"
 #include "freertos/task.h"
 extern esp_err_t mp_vibe_prepare_reset(void);
-extern bool muse_bg_camera_wanted(void);
 #endif
 
 #ifdef MOSAICO_PRODUCT_SCENE
@@ -1385,13 +1384,7 @@ static void pocket_step_frame(pocket_adapter_t *p, uint32_t now_ms, uint32_t ela
     bool want_cam = !camera_blocking_overlay() &&
                     (mp_hw_camera_mcp_is_held() ||
                      (p->shell->view == MP_SHELL_APP &&
-                      (p->shell->active_app == MP_APP_CAMERA
-#ifdef ESP_PLATFORM
-                       || (muse_app_id() != 0xFFu &&
-                           p->shell->active_app == muse_app_id() &&
-                           muse_bg_camera_wanted())
-#endif
-                      ) &&
+                      p->shell->active_app == MP_APP_CAMERA &&
                       !p->shell->settings_open &&
                       !p->shell->cc_open &&
                       !p->shell->switcher_open &&

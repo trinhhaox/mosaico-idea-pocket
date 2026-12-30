@@ -67,15 +67,6 @@ static bool second_tap(app_state_t *s, const mp_input_evt_t *ev)
     return second;
 }
 
-static void capture_photo(mp_ctx_t *ctx, app_state_t *s)
-{
-    if (muse_bg_capture_camera(ctx)) {
-        s->tab = MUSE_TAB_TALK;
-        muse_bg_set_camera_tab(false);
-    }
-    muse_bg_snapshot(ctx, &s->snap);
-}
-
 static void close_token_portal(app_state_t *s)
 {
     if (!s->token_portal) return;
@@ -131,13 +122,11 @@ static void enter(mp_ctx_t *ctx, void *state, uint8_t tab)
     muse_bg_sync_prefs(ctx, &s->prefs);
     muse_bg_snapshot(ctx, &s->snap);
     s->tab = (tab < MUSE_TAB_COUNT) ? tab : MUSE_TAB_TALK;
-    muse_bg_set_camera_tab(s->tab == MUSE_TAB_CAMERA);
     s->last_vs = s->snap.voice_state;
     s->mode_enter_ms = s->anim_ms;
     s->happy = 0.0f;
     s->call_pressed = false;
     s->spk_pressed = false;
-    s->cam_pressed = false;
     s->setup_pressed_row = -1;
     s->has_last_tap = false;
 }
@@ -150,7 +139,6 @@ static void tick(mp_ctx_t *ctx, void *state, uint32_t dt_ms)
         s->happy -= (float)dt_ms * 0.0006f;
         if (s->happy < 0.0f) s->happy = 0.0f;
     }
-    muse_bg_set_camera_tab(s->tab == MUSE_TAB_CAMERA);
     muse_bg_snapshot(ctx, &s->snap);
     if (s->snap.voice_state != s->last_vs) {
         s->last_vs = s->snap.voice_state;
@@ -202,16 +190,12 @@ static void input(mp_ctx_t *ctx, void *state, const mp_input_evt_t *ev)
         return;
     }
     if (ev->type == MP_INP_BOOT_CLICK) {
-        if (s->tab == MUSE_TAB_CAMERA) {
-            capture_photo(ctx, s);
-        } else {
-            muse_bg_toggle_live_call(ctx);
-            muse_bg_snapshot(ctx, &s->snap);
-        }
+        muse_bg_toggle_live_call(ctx);
+        muse_bg_snapshot(ctx, &s->snap);
         return;
     }
 
-    /* Horizontal swipe switches pages (Home <-> Camera <-> Settings) */
+    /* Horizontal swipe switches pages (Home <-> Settings) */
     if (ev->type == MP_INP_SWIPE_LEFT && s->tab + 1 < MUSE_TAB_COUNT) {
         s->tab++;
         if (ctx && ctx->haptic) ctx->haptic(ctx, MP_HAPTIC_TICK);
@@ -236,7 +220,6 @@ static void input(mp_ctx_t *ctx, void *state, const mp_input_evt_t *ev)
     if (ev->type == MP_INP_DOWN) {
         s->call_pressed = (s->tab == MUSE_TAB_TALK) && mp_box_hit(muse_call_btn, ev->x, ev->y);
         s->spk_pressed  = (s->tab == MUSE_TAB_TALK) && mp_box_hit(muse_spk_btn, ev->x, ev->y);
-        s->cam_pressed  = (s->tab == MUSE_TAB_CAMERA) && mp_box_hit(muse_cam_snap_btn, ev->x, ev->y);
         s->setup_pressed_row = -1;
         if (s->tab == MUSE_TAB_SETUP) {
             for (int i = 0; i < 4; ++i) {
@@ -251,7 +234,6 @@ static void input(mp_ctx_t *ctx, void *state, const mp_input_evt_t *ev)
     if (ev->type == MP_INP_UP || ev->type == MP_INP_MOVE || ev->type == MP_INP_CANCEL) {
         s->call_pressed = false;
         s->spk_pressed = false;
-        s->cam_pressed = false;
         s->setup_pressed_row = -1;
         return;
     }
@@ -298,10 +280,6 @@ static void input(mp_ctx_t *ctx, void *state, const mp_input_evt_t *ev)
             /* Single-tap pets the authentic Muse character (happy reaction + hearts) */
             s->happy = 1.0f;
             if (ctx && ctx->haptic) ctx->haptic(ctx, MP_HAPTIC_SOFT);
-        }
-    } else if (s->tab == MUSE_TAB_CAMERA) {
-        if (mp_box_hit(muse_cam_snap_btn, ev->x, ev->y)) {
-            capture_photo(ctx, s);
         }
     } else if (s->tab == MUSE_TAB_SETUP) {
         if (mp_box_hit(muse_setup_rows[0], ev->x, ev->y)) {
@@ -355,7 +333,7 @@ static uint8_t session_tab(const void *state)
 const mp_app_desc_t mp_app_muse_ai = {
     MP_INFO_MUSE_AI,
     .flags = MP_APP_FLAG_KEEP_AWAKE | MP_APP_FLAG_NEEDS_MIC |
-             MP_APP_FLAG_NEEDS_CAMERA | MP_APP_FLAG_BOOT_HOLD_OWNED,
+             MP_APP_FLAG_BOOT_HOLD_OWNED,
     .state_size = sizeof(app_state_t),
     .on_enter = enter,
     .on_exit = leave,

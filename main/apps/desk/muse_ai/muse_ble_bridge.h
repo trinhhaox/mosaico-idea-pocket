@@ -60,9 +60,6 @@ void muse_ble_bridge_feed_mic(const int16_t *mono_pcm, size_t sample_count);
 
 /* User actions from desk/muse_ai UI, AI button, double-tap, or "Hi Muse" wake word. */
 void muse_ble_bridge_live_call(bool start);
-/* Asks Muse about a photo (malloc'd base64 JPEG, always taken over): records the spoken
- * question hands-free, then sends both over Wi-Fi. */
-bool muse_ble_bridge_photo_note(char *jpeg_base64, size_t len);
 void muse_ble_bridge_ptt_begin(void);
 void muse_ble_bridge_ptt_end(void);
 void muse_ble_bridge_set_speaker_on(bool on);

@@ -6,11 +6,6 @@
 #include "muse_wake_hi.h"
 #include "muse_wifi_voice.h"
 #ifdef ESP_PLATFORM
-#include "esp_heap_caps.h"
-#include "esp_log.h"
-#include "mbedtls/base64.h"
-#include "mp_hw_bridge.h"
-#include "mp_jpeg_enc.h"
 #include "mp_transfer_ble.h"
 #endif
 
@@ -47,7 +42,6 @@ typedef struct {
     uint8_t spk_level;
     uint32_t phase_until_ms;
     uint32_t next_bg_tick_ms;
-    uint32_t cam_snap_count;
     uint32_t notice_seq;
     uint32_t notice_until_ms;
     bool notice_active;
@@ -61,17 +55,6 @@ typedef struct {
 static muse_bg_runtime_t s_bg;
 static _Atomic uint8_t s_hw_mic_level = 0;
 static _Atomic int s_wake_req = 0; /* 0=none, 1=start("Hi Muse"), 2=stop("Stop Muse") */
-static _Atomic bool s_cam_tab_active = false;
-
-void muse_bg_set_camera_tab(bool active)
-{
-    atomic_store_explicit(&s_cam_tab_active, active, memory_order_release);
-}
-
-bool muse_bg_camera_wanted(void)
-{
-    return atomic_load_explicit(&s_cam_tab_active, memory_order_acquire);
-}
 
 static void on_wake_word_detected(muse_wake_cmd_t cmd, float prob)
 {
@@ -228,7 +211,6 @@ void muse_bg_snapshot(mp_ctx_t *ctx, muse_bg_snapshot_t *out)
     out->mic_level = s_bg.mic_level;
     out->spk_level = s_bg.spk_level;
     out->voice_turns = s_bg.prefs.voice_turns;
-    out->cam_snap_count = s_bg.cam_snap_count;
     snprintf(out->ble_device_name, sizeof(out->ble_device_name), "%s", s_bg.ble_device_name);
     snprintf(out->caption_user, sizeof(out->caption_user), "%s", s_bg.caption_user);
     snprintf(out->caption_ai, sizeof(out->caption_ai), "%s", s_bg.caption_ai);
@@ -381,113 +363,6 @@ bool muse_bg_toggle_ble_pair(mp_ctx_t *ctx)
     s_bg.prefs.flags &= (uint8_t)~MUSE_FLAG_BLE_PAIRED;
     muse_prefs_save(ctx, &s_bg.prefs);
     return false;
-}
-
-#ifdef ESP_PLATFORM
-#define PHOTO_MAX_PIXELS  (320u * 240u)
-#define PHOTO_JPEG_BYTES  65536u
-#define PHOTO_QUALITY     72
-
-/* The latest camera frame as a malloc'd base64 JPEG in PSRAM. Not mirrored, so that text in
- * it stays readable. NULL while the camera has no picture yet, or without memory. */
-static char *photo_base64(mp_ctx_t *ctx, size_t *out_len)
-{
-    const uint32_t caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
-    uint16_t *px = heap_caps_malloc(PHOTO_MAX_PIXELS * sizeof(*px), caps);
-    uint8_t *jpeg = heap_caps_malloc(PHOTO_JPEG_BYTES, caps);
-    char *b64 = NULL;
-    int w = 0, h = 0;
-    if (px && jpeg &&
-        mp_hw_camera_copy_latest(ctx, px, PHOTO_MAX_PIXELS, &w, &h, NULL) &&
-        !mp_hw_camera_is_uniform(px, w, h)) {
-        size_t len = mp_jpeg_encode_rgb565(px, w, h, false, PHOTO_QUALITY, jpeg, PHOTO_JPEG_BYTES);
-        size_t cap = (len + 2u) / 3u * 4u + 1u;
-        if (len) b64 = heap_caps_malloc(cap, caps);
-        if (b64 && mbedtls_base64_encode((unsigned char *)b64, cap, out_len, jpeg, len) != 0) {
-            free(b64);
-            b64 = NULL;
-        }
-        ESP_LOGW("muse_camera", "Photo %dx%d, JPEG %u bytes, ready=%d", w, h,
-                 (unsigned)len, b64 ? 1 : 0);
-    }
-    free(px);
-    free(jpeg);
-    return b64;
-}
-#endif
-
-bool muse_bg_capture_camera(mp_ctx_t *ctx)
-{
-    ensure_init(ctx);
-    muse_lang_t lang = muse_effective_lang(ctx, s_bg.prefs.lang);
-    bool cam_ready = (ctx && ctx->sensors) ? ctx->sensors->camera_ready : false;
-    bool wrong_slot = (ctx && ctx->sensors) ? ctx->sensors->camera_wrong_slot : false;
-    if (wrong_slot) {
-        if (ctx && ctx->toast) {
-            ctx->toast(ctx, muse_tr(lang, "Camera chỉ hỗ trợ khe bên trái",
-                                    "Camera supports LEFT slot only",
-                                    "摄像头仅支持左侧插槽"));
-        }
-        return false;
-    }
-    if (!cam_ready) {
-        if (ctx && ctx->toast) {
-            ctx->toast(ctx, muse_tr(lang, "Chưa gắn module Camera khe trái",
-                                    "Attach Camera module to LEFT slot",
-                                    "请先在左侧插槽安装摄像头模块"));
-        }
-        return false;
-    }
-
-#ifdef ESP_PLATFORM
-    if (!muse_wifi_voice_is_ready()) {
-        if (ctx && ctx->toast) {
-            ctx->toast(ctx, muse_tr(lang, "Cần Wi-Fi để gửi ảnh cho Muse AI",
-                                    "Wi-Fi is needed to send photos",
-                                    "需要 Wi-Fi 连接 Muse AI"));
-        }
-        return false;
-    }
-    size_t photo_len = 0;
-    char *photo = photo_base64(ctx, &photo_len);
-    bool got_frame = photo != NULL;
-#else
-    const uint16_t *rgb = NULL;
-    int w = 0, h = 0;
-    uint32_t seq = 0;
-    bool got_frame = (ctx && ctx->camera_grab_frame) &&
-                     ctx->camera_grab_frame(ctx, &rgb, &w, &h, &seq) &&
-                     rgb != NULL && w > 0 && h > 0;
-#endif
-    if (!got_frame) {
-        if (ctx && ctx->toast) {
-            ctx->toast(ctx, muse_tr(lang, "Camera đang khởi động, thử lại sau 1 giây...",
-                                    "Camera starting, try again in 1s...",
-                                    "摄像头正在启动，请稍候重试..."));
-        }
-        return false;
-    }
-#ifdef ESP_PLATFORM
-    s_bg.notice_active = false;
-    if (!muse_ble_bridge_photo_note(photo, photo_len)) {
-        if (ctx && ctx->toast) {
-            ctx->toast(ctx, muse_tr(lang, "Chưa gửi được ảnh, hãy thử lại",
-                                    "Photo not sent, try again",
-                                    "发送失败，请重试"));
-        }
-        return false;
-    }
-#else
-    if (!muse_bg_start_listening(ctx)) return false;
-#endif
-    s_bg.cam_snap_count++;
-    if (ctx && ctx->haptic) ctx->haptic(ctx, MP_HAPTIC_DOUBLE);
-    if (ctx && ctx->toast) {
-        ctx->toast(ctx, muse_tr(lang, "Đã chụp ảnh · Hãy nói câu hỏi",
-                                "Photo captured · Ask your question",
-                                "已拍照 · 请直接说话"));
-    }
-    return true;
 }
 
 bool muse_bg_is_xiaozhi_suppressed(void)

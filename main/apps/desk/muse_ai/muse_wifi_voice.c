@@ -365,24 +365,16 @@ bool muse_wifi_voice_start(void)
     return true;
 }
 
-bool muse_wifi_voice_note_begin(char *jpeg_base64, size_t len)
+bool muse_wifi_voice_note_begin(void)
 {
-    if (!muse_wifi_voice_is_ready()) {
-        free(jpeg_base64);
-        return false;
-    }
+    if (!muse_wifi_voice_is_ready()) return false;
     muse_wifi_voice_stop();
     atomic_store_explicit(&s_note_ready, false, memory_order_release);
     atomic_store_explicit(&s_note_done, false, memory_order_release);
     atomic_store(&s_note_began_us, esp_timer_get_time());
     muse_chat_turn_begin();
-    if (jpeg_base64 && !muse_chat_attach_jpeg(jpeg_base64, len, muse_chat_note_id())) {
-        muse_chat_turn_cancel();
-        ESP_LOGW(TAG, "Photo not accepted (%u bytes)", (unsigned)len);
-        return false;
-    }
     session_begin(MODE_NOTE);
-    ESP_LOGW(TAG, "Voice note started (photo=%u base64 bytes)", (unsigned)len);
+    ESP_LOGW(TAG, "Voice note started");
     return true;
 }
 
@@ -498,7 +490,7 @@ bool muse_wifi_voice_note_caption(size_t played, char *out, size_t cap)
     (void)played; (void)out; (void)cap;
     return false;
 }
-bool muse_wifi_voice_note_begin(char *jpeg_base64, size_t len) { (void)len; free(jpeg_base64); return false; }
+bool muse_wifi_voice_note_begin(void) { return false; }
 void muse_wifi_voice_note_end(void) {}
 bool muse_wifi_voice_note_finish(void) { return false; }
 bool muse_wifi_voice_is_note(void) { return false; }

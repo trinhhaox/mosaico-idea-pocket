@@ -43,12 +43,6 @@ bool muse_ai_mcp(mp_ctx_t *ctx, void *state, const char *action,
         snprintf(reply, cap, "lang=%u", (unsigned)s->prefs.lang);
         return true;
     }
-    if (strcmp(action, "camera") == 0) {
-        bool ok = muse_bg_capture_camera(ctx);
-        muse_bg_snapshot(ctx, &s->snap);
-        snprintf(reply, cap, "camera=%s", ok ? "captured" : "unavailable");
-        return true;
-    }
     if (strcmp(action, "bg_mode") == 0) {
         if (p1 > 0) s->prefs.flags |= MUSE_FLAG_BG_EXCLUSIVE;
         else s->prefs.flags &= (uint8_t)~MUSE_FLAG_BG_EXCLUSIVE;

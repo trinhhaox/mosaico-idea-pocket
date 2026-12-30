@@ -45,9 +45,8 @@ bool muse_wifi_voice_is_active(void);   /* a call or a voice note */
 /* Changes each time a call or a voice note starts. */
 uint32_t muse_wifi_voice_session_id(void);
 
-/* One recorded question, with an optional photo (malloc'd base64 JPEG, always taken over).
- * Feed the microphone, then end it; the reply comes back as with a call. */
-bool muse_wifi_voice_note_begin(char *jpeg_base64, size_t len);
+/* One recorded question. Feed the microphone, then end it; the reply comes back as with a call. */
+bool muse_wifi_voice_note_begin(void);
 void muse_wifi_voice_note_end(void);
 bool muse_wifi_voice_is_note(void);
 /* Call when read_speaker() has nothing left: true once if the reply is complete. */

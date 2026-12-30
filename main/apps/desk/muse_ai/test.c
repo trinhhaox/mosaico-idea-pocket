@@ -120,6 +120,18 @@ int main(void)
     muse_bg_snapshot(&sh->ctx, &snap);
     assert(!snap.live_call_active);
 
+    /* The pages are Talk and Setup: a swipe goes from one to the other and no further */
+    app_state_t *pages = (app_state_t *)sh->app_arena;
+    mp_input_evt_t swipe = { .type = MP_INP_SWIPE_LEFT, .now_ms = 16500 };
+    desc->on_input(&sh->ctx, pages, &swipe);
+    assert(pages->tab == MUSE_TAB_SETUP);
+    desc->on_input(&sh->ctx, pages, &swipe);
+    assert(pages->tab == MUSE_TAB_SETUP);
+    swipe.type = MP_INP_SWIPE_RIGHT;
+    desc->on_input(&sh->ctx, pages, &swipe);
+    assert(pages->tab == MUSE_TAB_TALK);
+    assert(!desc->on_mcp_cmd(&sh->ctx, pages, "camera", 0, NULL, reply, sizeof(reply)));
+
     /* 8. Only a held BOOT records; a press on its own must not */
     mp_input_evt_t boot = { .type = MP_INP_BOOT_DOWN, .now_ms = 17000 };
     desc->on_input(&sh->ctx, sh->app_arena, &boot);

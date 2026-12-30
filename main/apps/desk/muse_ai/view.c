@@ -305,91 +305,6 @@ static void render_home_tab(mp_canvas_t *fb, const mp_ctx_t *ctx,
     draw_page_dots(fb, s->tab);
 }
 
-static void render_camera_tab(mp_canvas_t *fb, const mp_ctx_t *ctx,
-                              const app_state_t *s, muse_lang_t lang)
-{
-    draw_top_chrome(fb, ctx, s, lang, muse_tr(lang, "Muse Camera", "Muse Camera", "Muse 视觉"));
-
-    bool cam_ready = (ctx && ctx->sensors) ? ctx->sensors->camera_ready : false;
-    bool wrong_slot = (ctx && ctx->sensors) ? ctx->sensors->camera_wrong_slot : false;
-    const uint16_t c_card = mp_rgb565(MUSE_RGB_CARD);
-    const uint16_t c_text = mp_rgb565(MUSE_RGB_TEXT);
-    const uint16_t c_dim  = mp_rgb565(MUSE_RGB_DIM);
-    const uint16_t c_ok   = mp_rgb565(MUSE_RGB_OK);
-
-    mp_gfx_fill_round_rect(fb, muse_cam_view_box.x, muse_cam_view_box.y,
-                           muse_cam_view_box.w, muse_cam_view_box.h, 24, c_card);
-
-    if (wrong_slot) {
-        mp_ui_label(fb, (mp_box_t){48, 166, 384, 34}, MP_FONT_BODY, MP_ALIGN_CENTER,
-                    muse_tr(lang, "Cắm nhầm khe phải", "Camera in RIGHT slot", "摄像头插在右侧槽"),
-                    MP_C_ERR);
-        mp_ui_label(fb, (mp_box_t){48, 208, 384, 28}, MP_FONT_SM, MP_ALIGN_CENTER,
-                    muse_tr(lang, "Chuyển Camera sang khe trái",
-                            "Move Camera to the LEFT slot",
-                            "请移至左侧插槽"),
-                    c_dim);
-    } else if (!cam_ready) {
-        mp_gfx_stroke_circle(fb, 240.0f, 172.0f, 34.0f, 3.0f, c_dim, 255);
-        mp_gfx_fill_circle(fb, 240.0f, 172.0f, 13.0f, mp_rgb565(MUSE_RGB_CARD_ALT), 255);
-        mp_ui_label(fb, (mp_box_t){48, 224, 384, 32}, MP_FONT_BODY, MP_ALIGN_CENTER,
-                    muse_tr(lang, "Chưa gắn Camera khe trái", "Left Camera Not Attached", "未检测到左侧摄像头"),
-                    c_text);
-        mp_ui_label(fb, (mp_box_t){48, 260, 384, 26}, MP_FONT_SM, MP_ALIGN_CENTER,
-                    muse_tr(lang, "OV3640 / SC101IOT · Muse Vision",
-                            "OV3640 / SC101IOT · Muse Vision",
-                            "OV3640 / SC101IOT · 视觉识图"),
-                    c_dim);
-    } else {
-        const uint16_t *cam_px = NULL;
-        int cw = 0, ch = 0;
-        uint32_t cseq = 0;
-        bool has_live = (ctx && ctx->camera_grab_frame) &&
-                        ctx->camera_grab_frame((mp_ctx_t *)ctx, &cam_px, &cw, &ch, &cseq) &&
-                        cam_px != NULL && cw > 0 && ch > 0;
-        const int vx = 48, vy = 98, vw = 384, vh = 186;
-        if (has_live && fb && fb->pixels && fb->width >= vx + vw && fb->height >= vy + vh) {
-            bool mirror = (ctx && ctx->sensors) ? ctx->sensors->camera_front_facing : false;
-            for (int y = 0; y < vh; ++y) {
-                int sy = (y * ch) / vh;
-                if (sy >= ch) sy = ch - 1;
-                const uint16_t *srow = cam_px + (size_t)sy * (size_t)cw;
-                uint16_t *drow = fb->pixels + (size_t)(vy + y) * (size_t)fb->width + (size_t)vx;
-                for (int x = 0; x < vw; ++x) {
-                    int sx = (x * cw) / vw;
-                    if (sx >= cw) sx = cw - 1;
-                    if (mirror) sx = (cw - 1) - sx;
-                    drow[x] = srow[sx];
-                }
-            }
-            mp_ui_label(fb, (mp_box_t){48, 290, 384, 26}, MP_FONT_SM, MP_ALIGN_CENTER,
-                        muse_tr(lang, "Camera trực tiếp · Nhấn chụp & hỏi Muse",
-                                "Live Camera · Tap to snap & ask Muse",
-                                "实时取景 · 点击拍照询问 Muse"),
-                        c_ok);
-        } else {
-            mp_gfx_fill_round_rect(fb, vx, vy, vw, vh, 16, mp_rgb565(MUSE_RGB_TEAL_DARK));
-            mp_gfx_stroke_circle(fb, 240.0f, 191.0f, 40.0f, 2.5f, c_ok, 255);
-            mp_ui_label(fb, (mp_box_t){48, 290, 384, 26}, MP_FONT_SM, MP_ALIGN_CENTER,
-                        muse_tr(lang, "Đang mở luồng Camera...",
-                                "Starting Camera stream...",
-                                "正在启动摄像头画面..."),
-                        c_ok);
-        }
-    }
-
-    uint16_t btn_bg = cam_ready
-                          ? (s->cam_pressed ? mp_rgb565(MUSE_RGB_CALL_PRESSED) : mp_rgb565(MUSE_RGB_CALL))
-                          : (s->cam_pressed ? mp_rgb565(MUSE_RGB_CARD_ALT) : c_card);
-    mp_gfx_fill_round_rect(fb, muse_cam_snap_btn.x, muse_cam_snap_btn.y,
-                           muse_cam_snap_btn.w, muse_cam_snap_btn.h, 30, btn_bg);
-    mp_ui_label(fb, muse_cam_snap_btn, MP_FONT_BODY, MP_ALIGN_CENTER,
-                muse_tr(lang, "Chụp & hỏi Muse AI", "Snap & Ask Muse", "拍照询问 Muse"),
-                MP_C_WHITE);
-
-    draw_page_dots(fb, s->tab);
-}
-
 static void draw_muse_setting_card(mp_canvas_t *fb, mp_box_t b,
                                    const char *title, const char *sub,
                                    const char *val, uint16_t val_col,
@@ -520,8 +435,6 @@ void muse_ai_render(mp_ctx_t *ctx, void *state, mp_canvas_t *fb)
         render_token_portal(fb, ctx, s, lang);
     } else if (s->tab == MUSE_TAB_TALK) {
         render_home_tab(fb, ctx, s, lang);
-    } else if (s->tab == MUSE_TAB_CAMERA) {
-        render_camera_tab(fb, ctx, s, lang);
     } else {
         render_setup_tab(fb, ctx, s, lang);
     }

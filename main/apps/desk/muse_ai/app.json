@@ -17,7 +17,6 @@
     "call",
     "stop",
     "lang",
-    "camera",
     "bg_mode"
   ],
   "service": true

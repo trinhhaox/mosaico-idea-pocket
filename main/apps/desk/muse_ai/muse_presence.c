@@ -18,10 +18,9 @@
 
 static const char GUIDE[] =
     "# Mosaico Pocket\n"
-    "A pocket gadget with a 480x480 touch screen, microphone, speaker and a small camera.\n"
+    "A pocket gadget with a 480x480 touch screen, microphone and speaker.\n"
     "- Double-tap the Muse face, or tap the AI button, to start or stop talking.\n"
-    "- The Camera page takes a photo and sends it to Muse as a chat message.\n"
-    "- The user holds the controls: Muse can't take a photo or start a call from here.\n";
+    "- The user holds the controls: Muse can't start a call from here.\n";
 
 static void add_command(cJSON *commands, const char *name, const char *description)
 {

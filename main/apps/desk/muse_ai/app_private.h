@@ -54,10 +54,9 @@ typedef enum {
 } muse_lang_t;
 
 typedef enum {
-    MUSE_TAB_TALK   = 0,
-    MUSE_TAB_CAMERA = 1,
-    MUSE_TAB_SETUP  = 2,
-    MUSE_TAB_COUNT  = 3,
+    MUSE_TAB_TALK  = 0,
+    MUSE_TAB_SETUP = 1,
+    MUSE_TAB_COUNT = 2,
 } muse_tab_t;
 
 typedef enum {
@@ -105,7 +104,6 @@ typedef struct {
     uint8_t mic_level;       /* 0..100 */
     uint8_t spk_level;       /* 0..100 */
     uint32_t voice_turns;
-    uint32_t cam_snap_count;
     muse_cloud_state_t cloud_state;
     int cloud_http_status;
     bool connecting;         /* reaching Muse for this conversation; not listening yet */
@@ -128,7 +126,6 @@ typedef struct {
     float happy;
     bool call_pressed;
     bool spk_pressed;
-    bool cam_pressed;
     int8_t setup_pressed_row;
     bool has_last_tap;
     int16_t last_tap_x, last_tap_y;
@@ -149,9 +146,6 @@ static const mp_box_t muse_avatar_box   = {130,  76, 220, 208};
 static const mp_box_t muse_spk_btn      = { 34, 372,  76,  76};
 static const mp_box_t muse_call_btn     = {370, 372,  76,  76};
 static const mp_box_t muse_dots_box     = {160, 412, 160,  46};
-
-static const mp_box_t muse_cam_view_box = { 32,  86, 416, 246};
-static const mp_box_t muse_cam_snap_btn = { 36, 348, 408,  60};
 
 static const mp_box_t muse_setup_rows[4] = {
     {28,  86, 424, 72}, /* 0: Language (VI / EN / ZH) */
@@ -189,9 +183,6 @@ void muse_bg_stop_call(mp_ctx_t *ctx);
 void muse_bg_ptt_begin(mp_ctx_t *ctx);
 void muse_bg_ptt_end(mp_ctx_t *ctx);
 bool muse_bg_toggle_ble_pair(mp_ctx_t *ctx);
-bool muse_bg_capture_camera(mp_ctx_t *ctx);
-void muse_bg_set_camera_tab(bool active);
-bool muse_bg_camera_wanted(void);
 bool muse_bg_is_xiaozhi_suppressed(void);
 int  muse_bg_poll_wake_request(void);
 void muse_bg_feed_mic(const int16_t *mono_pcm, size_t sample_count);

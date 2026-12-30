@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Muse AI (`main/apps/desk/muse_ai/`)**:
+  - Removed the Muse Camera page, its photo questions and its `camera` MCP action. The system Camera app is unchanged.
+
 ## 1.3.2 — 2026-12-25
 
 - **Zero-stutter NetEase Cloud Music & XiaoZhi playback (`main/hw/mp_netease_net.c`, `main/apps/music/netease/*`, `main/product_content_adapter.c`, `sdkconfig.defaults`, `mosaico-idea-sdk` `v0.9.4`)**:

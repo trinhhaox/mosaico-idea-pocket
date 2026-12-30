@@ -11,7 +11,6 @@ This is an unofficial project. It is not made, endorsed or supported by Meta or 
 - **You need your own Muse account and your own SDK token.** The firmware contains no token, and Muse AI cannot pair without one. Create it at [gadgets.muse.ai/settings/sdk-tokens](https://gadgets.muse.ai/settings/sdk-tokens) and read the [token terms](https://gadgets.muse.ai/sdk-terms): personal, non-commercial use, and do not share your token.
 - **XiaoZhi voice is switched off in this build.** Muse AI uses the memory and microphone it needs. If you want XiaoZhi, install the original Mosaico Pocket.
 - You need the Muse app on a phone, and Wi-Fi with internet access.
-- The camera feature needs the camera module in the left slot.
 
 ## Set up
 
@@ -25,14 +24,13 @@ This is an unofficial project. It is not made, endorsed or supported by Meta or 
 
 - **Talk:** double-tap the screen, tap the microphone button or press the AI button. Do the same to stop.
 - **Voice note:** hold the AI button.
-- **Photo:** swipe to the camera page, then snap to ask Muse about the picture.
 - **Languages:** the screens are in English, Vietnamese or Chinese. Tap the language button to change.
 
 You can also try saying "Hi Muse" to start. This is experimental.
 
 ## What happens to your data
 
-- While a conversation is on, your voice goes to your own Muse account. So does a photo when you take one in Muse AI. The replies come back the same way.
+- While a conversation is on, your voice goes to your own Muse account. The replies come back the same way.
 - The board tells Muse its device name, model and status so that Muse can reach it.
 - Your SDK token and Muse sign-in are stored on the board, unencrypted. Anyone with physical access to the board could read them. Unpair it in the Muse app before you give it away.
 - The token page works over your local Wi-Fi without encryption, and only while its QR code is on screen. Use a network you trust.
@@ -58,7 +56,6 @@ Bản cộng đồng của Mosaico Pocket 1.3.2, có thêm ứng dụng **Muse A
 - **Bạn cần tài khoản Muse và SDK token của riêng mình.** Firmware không chứa token, và không có token thì không ghép đôi được. Tạo tại [gadgets.muse.ai/settings/sdk-tokens](https://gadgets.muse.ai/settings/sdk-tokens) và đọc [điều khoản](https://gadgets.muse.ai/sdk-terms): chỉ dùng cá nhân, phi thương mại, không chia sẻ token.
 - **Bản này tắt giọng nói XiaoZhi** để dành bộ nhớ và micro cho Muse AI. Nếu muốn dùng XiaoZhi, hãy cài Mosaico Pocket gốc.
 - Cần app Muse trên điện thoại và Wi-Fi có internet.
-- Muốn chụp ảnh thì cần mô-đun camera ở khe trái.
 
 ## Thiết lập
 
@@ -70,7 +67,7 @@ Bản cộng đồng của Mosaico Pocket 1.3.2, có thêm ứng dụng **Muse A
 
 ## Dữ liệu của bạn
 
-- Khi đang trò chuyện, giọng nói của bạn được gửi tới tài khoản Muse của chính bạn. Ảnh chụp trong Muse AI cũng vậy.
+- Khi đang trò chuyện, giọng nói của bạn được gửi tới tài khoản Muse của chính bạn.
 - SDK token và phiên đăng nhập Muse lưu trên mạch, không mã hoá. Hãy huỷ ghép đôi trong app Muse trước khi đưa mạch cho người khác.
 - Trang nhập token chạy trong Wi-Fi nội bộ, không mã hoá, và chỉ mở khi mã QR đang hiện. Hãy dùng mạng bạn tin tưởng.
 - Người làm bản này không nhận dữ liệu nào.

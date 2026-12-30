@@ -39,7 +39,6 @@ static const char *TAG = "muse_ble_bridge";
 #define HF_ARM_TIMEOUT_US   10000000LL /* 10 s waiting for user to speak */
 #define HF_REPLY_WAIT_US    18000000LL /* 18 s max waiting for Muse reply */
 #define HF_REPLY_TAIL_US    650000LL   /* 650 ms quiet after Muse finishes speaking before re-arming */
-#define NOTE_ONSET_MS       8000u  /* a hands-free note with no speech is sent after this */
 #define NOTE_MAX_MS         18000u /* the Muse session accepts notes up to 20 s */
 #define SPK_IDLE_CLOSE_US   450000LL
 #define CAPTION_STAY_US     8000000LL  /* a finished reply stays readable */
@@ -60,7 +59,6 @@ typedef struct {
     _Atomic uint8_t hf_phase;
     _Atomic bool ptt_holding;
     _Atomic uint8_t spk_level;
-    _Atomic bool note_ptt;         /* the Wi-Fi note ends when BOOT is released */
     _Atomic uint8_t notice;
     _Atomic uint32_t notice_seq;
     mp_audio_t *audio;
@@ -354,8 +352,6 @@ typedef struct {
     bool live;         /* Muse is taking audio */
     bool note_sent;
     uint32_t note_ms;
-    uint32_t speech_ms;
-    uint32_t silence_ms;
     uint32_t mic_peak;          /* loudest since Muse last spoke, in a call */
     size_t played;              /* reply frames read, in a note */
     int64_t caption_due_us;
@@ -374,33 +370,20 @@ static void wifi_session_over(const char *why)
     atomic_store_explicit(&s_rt->handsfree_want, false, memory_order_release);
 }
 
-/* Feeds the recorded question and ends it on release (PTT) or after a pause (hands-free). */
+/* Feeds the recorded question and ends it when BOOT is released. */
 static void wifi_pump_note(wifi_session_t *w, int16_t *chunk)
 {
-    const bool ptt = atomic_load_explicit(&s_rt->note_ptt, memory_order_acquire);
-    bool end = ptt && !atomic_load_explicit(&s_rt->ptt_holding, memory_order_acquire);
+    const bool end = !atomic_load_explicit(&s_rt->ptt_holding, memory_order_acquire);
     while (mic_ring_avail() >= VOICE_CHUNK_SAMPLES) {
         (void)mic_ring_pop(chunk, VOICE_CHUNK_SAMPLES);
         muse_wifi_voice_feed_mic(chunk, VOICE_CHUNK_SAMPLES);
         w->note_ms += 20u;
-        if (calc_rms_raw(chunk, VOICE_CHUNK_SAMPLES) >=
-            (w->speech_ms ? HF_VAD_CONT_RMS : HF_VAD_START_RMS)) {
-            w->speech_ms += 20u;
-            w->silence_ms = 0;
-        } else {
-            w->silence_ms += 20u;
-        }
-    }
-    if (!ptt) {
-        end = w->speech_ms >= HF_MIN_SPEECH_MS / 2u ? w->silence_ms >= HF_END_SILENCE_MS
-                                                    : w->note_ms >= NOTE_ONSET_MS;
     }
     if (!end && w->note_ms < NOTE_MAX_MS) return;
     muse_wifi_voice_note_end();
     w->note_sent = true;
     set_phase(MUSE_HF_WAITING_REPLY);
-    ESP_LOGW(TAG, "Voice note sent (%u ms, speech %u ms)",
-             (unsigned)w->note_ms, (unsigned)w->speech_ms);
+    ESP_LOGW(TAG, "Voice note sent (%u ms)", (unsigned)w->note_ms);
 }
 
 /* Shows the page of the reply being said, as one run of words. */
@@ -960,25 +943,15 @@ void muse_ble_bridge_live_call(bool start)
     if (s_rt->voice_task) xTaskNotifyGive(s_rt->voice_task);
 }
 
-static bool wifi_note_begin(char *jpeg_base64, size_t len, bool ptt)
+static bool wifi_note_begin(void)
 {
     atomic_store_explicit(&s_rt->stop_flush_req, false, memory_order_release);
     atomic_store_explicit(&s_rt->handsfree_want, false, memory_order_release);
-    atomic_store_explicit(&s_rt->note_ptt, ptt, memory_order_release);
     set_phase(MUSE_HF_CONNECTING);
-    bool ok = muse_wifi_voice_note_begin(jpeg_base64, len);
+    bool ok = muse_wifi_voice_note_begin();
     if (!ok) set_phase(MUSE_HF_IDLE);
     if (s_rt->voice_task) xTaskNotifyGive(s_rt->voice_task);
     return ok;
-}
-
-bool muse_ble_bridge_photo_note(char *jpeg_base64, size_t len)
-{
-    if (!s_rt || !s_rt->inited) {
-        free(jpeg_base64);
-        return false;
-    }
-    return wifi_note_begin(jpeg_base64, len, false);
 }
 
 void muse_ble_bridge_ptt_begin(void)
@@ -986,7 +959,7 @@ void muse_ble_bridge_ptt_begin(void)
     if (!s_rt || !s_rt->inited) return;
     if (!mg_ble_ptt_ready() && muse_wifi_voice_is_ready()) {
         atomic_store_explicit(&s_rt->ptt_holding, true, memory_order_release);
-        if (!wifi_note_begin(NULL, 0, true)) {
+        if (!wifi_note_begin()) {
             atomic_store_explicit(&s_rt->ptt_holding, false, memory_order_release);
         }
         return;
@@ -1060,12 +1033,6 @@ void muse_ble_bridge_feed_mic(const int16_t *mono_pcm, size_t sample_count)
     (void)sample_count;
 }
 void muse_ble_bridge_live_call(bool start) { (void)start; }
-bool muse_ble_bridge_photo_note(char *jpeg_base64, size_t len)
-{
-    (void)len;
-    free(jpeg_base64);
-    return false;
-}
 void muse_ble_bridge_ptt_begin(void) {}
 void muse_ble_bridge_ptt_end(void) {}
 void muse_ble_bridge_set_speaker_on(bool on) { (void)on; }
