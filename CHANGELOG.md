@@ -5,6 +5,7 @@
 - **Muse AI (`main/apps/desk/muse_ai/`)**:
   - "Hi Mosaico" and "Hi Sofia" also wake Muse; both are far easier to tell from everyday speech in a Vietnamese accent. "Hi Muse" and "Hey Muse" wake at a lower score and accept the "miu" ending. Near misses are logged with their score.
   - Fixed lost audio in the wake word detector: its task ran at priority 2, needed 50-72 ms for each 32 ms chunk and dropped much of each phrase. It now runs at priority 6 (about 10 ms a chunk), keeps 4 s of audio and follows the room's noise floor. The UI falls to about 25-28 fps while it listens to speech.
+  - Fixed a restart while Muse speaks: `tools/fetch_muse_sdk.sh` now patches the Muse SDK's speaker task to an 8 KB stack.
   - Removed the Muse Camera page, its photo questions and its `camera` MCP action. The system Camera app is unchanged.
 
 ## 1.3.2 — 2026-12-25

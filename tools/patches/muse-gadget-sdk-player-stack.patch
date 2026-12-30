@@ -1,0 +1,39 @@
+Give the Muse speaker task (mg_play) an 8 KB stack, in PSRAM when possible.
+
+Its 4 KB stack overflowed on the ESP32-S31 and restarted the board.
+
+--- a/esp32/components/muse_gadget_ble/mg_ble.c
++++ b/esp32/components/muse_gadget_ble/mg_ble.c
+@@ -108,11 +108,14 @@
+ #else
+ #define WORKER_STACK 6144
+ #endif
++/* LC3 needs about 3.5 KB below player() on its own, and the RISC-V port keeps the FPU/PIE save areas on the
++ * task's stack too: 4096 overflowed on the ESP32-S31. */
++#define PLAYER_STACK_BASE 8192
+ #if MG_WITH_OPUS
+-/* Opus decodes on the player with its scratch arrays on its stack (mg_opus.h), which goes in PSRAM. */
+-#define PLAYER_STACK (4096 + MG_OPUS_DECODE_STACK)
++/* Opus decodes on the player with its scratch arrays on its stack (mg_opus.h). */
++#define PLAYER_STACK (PLAYER_STACK_BASE + MG_OPUS_DECODE_STACK)
+ #else
+-#define PLAYER_STACK 4096
++#define PLAYER_STACK PLAYER_STACK_BASE
+ #endif
+ #define NUS_RING 2048
+ #define NUS_LINE 160
+@@ -6352,14 +6355,10 @@
+         return;
+     }
+     /* Above the voice loop (6), so the speaker isn't starved while it encodes. */
+-#if MG_WITH_OPUS
+     /* The player never maps flash (muse_stack.h), so its larger stack can be in PSRAM on any board. */
+     bool player_made = speaker && (xTaskCreatePinnedToCoreWithCaps(player, "mg_play", PLAYER_STACK, NULL, 7, &s_player,
+                                                                    tskNO_AFFINITY, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS ||
+                                    muse_task_create(player, "mg_play", PLAYER_STACK, NULL, 7, &s_player, tskNO_AFFINITY) == pdPASS);
+-#else
+-    bool player_made = speaker && muse_task_create(player, "mg_play", PLAYER_STACK, NULL, 7, &s_player, tskNO_AFFINITY) == pdPASS;
+-#endif
+     if (speaker && !player_made) {
+         ESP_LOGE(TAG, "no memory for the player");
+         /* No speaker after all. Not a second mg_proto_init(): that wiped the state the first one allocated (the
