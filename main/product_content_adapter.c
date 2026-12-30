@@ -36,6 +36,7 @@
 #include "freertos/idf_additions.h"
 #include "freertos/task.h"
 extern esp_err_t mp_vibe_prepare_reset(void);
+extern bool muse_bg_camera_wanted(void);
 #endif
 
 #ifdef MOSAICO_PRODUCT_SCENE
@@ -296,8 +297,36 @@ static void cb_factory_reset(mp_ctx_t *ctx)
     mosaico_rt_factory_reset();
 }
 
+/* Muse AI Option B audio policy & wake hooks (defined in main/apps/desk/muse_ai/service.c) */
+extern bool muse_bg_is_xiaozhi_suppressed(void);
+extern void muse_bg_feed_mic(const int16_t *mono_pcm, size_t sample_count);
+extern bool muse_bg_toggle_live_call(mp_ctx_t *ctx);
+extern bool muse_bg_start_listening(mp_ctx_t *ctx);
+extern void muse_bg_stop_call(mp_ctx_t *ctx);
+extern int  muse_bg_poll_wake_request(void);
+
+static mp_app_id_t muse_app_id(void)
+{
+    mp_app_id_t id = MP_APP_NONE;
+    (void)mp_app_resolve_alias("muse_ai", &id, NULL);
+    return id;
+}
+
 static bool cb_trigger_xiaozhi(mp_ctx_t *ctx, const char *prompt)
 {
+    if (muse_bg_is_xiaozhi_suppressed()) {
+        if (s_prod.shell) {
+            mp_app_id_t mid = muse_app_id();
+            mosaico_rt_set_off(false);
+            if (mid != MP_APP_NONE &&
+                (s_prod.shell->view != MP_SHELL_APP || s_prod.shell->active_app != mid)) {
+                mp_shell_open_app(s_prod.shell, mid, 0);
+            }
+            (void)muse_bg_toggle_live_call(&s_prod.shell->ctx);
+            s_prod.shell->dirty = true;
+        }
+        return true;
+    }
     bool en = (ctx && ctx->lang_en);
     if (s_prod.shell && !s_prod.shell->sensors.wifi_online) {
         mp_shell_toast(s_prod.shell, en ? "Connect Wi-Fi first" : "请先连接 Wi-Fi");
@@ -353,6 +382,7 @@ static void mic_tap_cb(const int16_t *mono_pcm, size_t sample_count, void *user_
     if (!p || !p->started || !p->shell || !mono_pcm || sample_count == 0) return;
     mp_dsp_feed(&p->shell->dsp, mono_pcm, sample_count);
     mp_audio_echo_feed_mic(&p->shell->audio, mono_pcm, sample_count);
+    muse_bg_feed_mic(mono_pcm, sample_count);
 }
 #endif
 
@@ -846,7 +876,7 @@ static void pump_mic_tap(pocket_adapter_t *p)
 {
     if (!p->shell) return;
 #ifdef ESP_PLATFORM
-    bool want_mic = mp_shell_needs_mic(p->shell);
+    bool want_mic = mp_shell_needs_mic(p->shell) || muse_bg_is_xiaozhi_suppressed();
     if (want_mic != p->mic_tap_active) {
         mosaico_board_product_mic_tap_set(want_mic ? mic_tap_cb : NULL, p);
         p->mic_tap_active = want_mic;
@@ -860,6 +890,19 @@ static void handle_ai_action(pocket_adapter_t *p, mosaico_key_action_t act, uint
 {
     if (!p->shell) return;
     if (act == MOSAICO_KEY_CLICK) {
+        /* Inside Muse AI app: pressing the AI button toggles listening & replying
+         * (1st press = listen & reply, 2nd press = stop). Top-left '<' or AI double-click exits. */
+        mp_app_id_t mid = muse_app_id();
+        if (mid != MP_APP_NONE &&
+            p->shell->view == MP_SHELL_APP &&
+            p->shell->active_app == mid &&
+            !p->shell->cc_open && !p->shell->settings_open && !p->shell->switcher_open &&
+            !p->shell->notices.dialog && !p->shell->notices.open && !p->shell->bg.has_active_alert) {
+            mosaico_rt_set_off(false);
+            (void)muse_bg_toggle_live_call(&p->shell->ctx);
+            p->shell->dirty = true;
+            return;
+        }
         bool bare_home = (p->shell->view == MP_SHELL_HOME &&
                           !p->shell->editing &&
                           !p->shell->cc_open &&
@@ -1342,7 +1385,13 @@ static void pocket_step_frame(pocket_adapter_t *p, uint32_t now_ms, uint32_t ela
     bool want_cam = !camera_blocking_overlay() &&
                     (mp_hw_camera_mcp_is_held() ||
                      (p->shell->view == MP_SHELL_APP &&
-                      p->shell->active_app == MP_APP_CAMERA &&
+                      (p->shell->active_app == MP_APP_CAMERA
+#ifdef ESP_PLATFORM
+                       || (muse_app_id() != 0xFFu &&
+                           p->shell->active_app == muse_app_id() &&
+                           muse_bg_camera_wanted())
+#endif
+                      ) &&
                       !p->shell->settings_open &&
                       !p->shell->cc_open &&
                       !p->shell->switcher_open &&
@@ -1366,6 +1415,22 @@ static void pocket_step_frame(pocket_adapter_t *p, uint32_t now_ms, uint32_t ela
     mp_shell_tick(p->shell, now_ms, elapsed_ms);
     if (before != p->shell->shown_alert) mosaico_rt_set_off(false);
     pump_mic_tap(p);
+
+    /* Offline "Hi Muse" / "Hey Muse" / "Stop Muse" wake word actions */
+    int wake_cmd = muse_bg_poll_wake_request();
+    if (wake_cmd == 1) {
+        mp_app_id_t mid = muse_app_id();
+        mosaico_rt_set_off(false);
+        if (mid != MP_APP_NONE &&
+            (p->shell->view != MP_SHELL_APP || p->shell->active_app != mid)) {
+            mp_shell_open_app(p->shell, mid, 0);
+        }
+        (void)muse_bg_start_listening(&p->shell->ctx);
+        p->shell->dirty = true;
+    } else if (wake_cmd == 2) {
+        muse_bg_stop_call(&p->shell->ctx);
+        p->shell->dirty = true;
+    }
 
     if (!sys_busy) {
         sync_canvas_and_modal(p);

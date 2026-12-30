@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+config MUSE_STATIC_BUFFERS_IN_PSRAM
+    bool "Place muse_gadget_ble static BSS buffers in PSRAM"
+    default n

@@ -179,7 +179,7 @@
   "resources": {
     "budgets": {
       "firmware_flash_bytes": 11206656,
-      "internal_ram_bytes": 294912,
+      "internal_ram_bytes": 315392,
       "psram_bytes": 8388608,
       "asset_flash_bytes": 1572864
     },

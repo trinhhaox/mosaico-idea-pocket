@@ -12,6 +12,12 @@
 #include <stdatomic.h>
 
 #include "esp_heap_caps.h"
+#include "esp_mac.h"
+#if defined(CONFIG_MUSE_GADGET_BLE_AUDIO) && CONFIG_MUSE_GADGET_BLE_AUDIO
+#include "mg_ble.h"
+#include "apps/desk/muse_ai/muse_link_setup.h"
+extern void muse_ble_companion_init(void);
+#endif
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -143,9 +149,14 @@ static const ble_uuid128_t k_dat_uuid = BLE_UUID128_INIT(
 
 static portMUX_TYPE s_ble_mux = portMUX_INITIALIZER_UNLOCKED;
 static bool s_nimble_inited = false;
+static bool s_nimble_initing = false;
 static _Atomic bool s_hs_synced = false;
 static uint8_t s_own_addr_type = BLE_OWN_ADDR_PUBLIC;
 static _Atomic bool s_ble_wanted = false;
+static _Atomic bool s_muse_adv_mode = false;
+static _Atomic bool s_muse_adv_turn = false;
+static _Atomic int64_t s_muse_adv_fast_until_us = 0;
+static char s_muse_dev_name[28] = "MuseGadget-EMO1";
 static _Atomic bool s_abort_req = false;
 static uint16_t s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
 static uint16_t s_ctl_val_handle = 0u;
@@ -256,32 +267,107 @@ static void ble_start_advertising_locked_check(void)
     portEXIT_CRITICAL(&s_ble_mux);
     if (connected) return;
 
-    struct ble_hs_adv_fields adv = {0};
-    adv.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
-    adv.name = (const uint8_t *)MP_BLE_DEVICE_NAME;
-    adv.name_len = (uint8_t)strlen(MP_BLE_DEVICE_NAME);
-    adv.name_is_complete = 1;
-    (void)ble_gap_adv_set_fields(&adv);
+    const bool muse_mode = atomic_load_explicit(&s_muse_adv_mode, memory_order_acquire);
+    const char *adv_name = muse_mode ? s_muse_dev_name : MP_BLE_DEVICE_NAME;
+    (void)ble_svc_gap_device_name_set(adv_name);
 
+    struct ble_hs_adv_fields adv = {0};
     struct ble_hs_adv_fields rsp = {0};
+    adv.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
+    bool used_raw_setup_adv = false;
+    int32_t adv_dur_ms = BLE_HS_FOREVER;
+    bool fast_pace = false;
+    const char *payload_tag = "pocket";
+#if defined(CONFIG_MUSE_GADGET_BLE_AUDIO) && CONFIG_MUSE_GADGET_BLE_AUDIO
+    ble_uuid128_t muse_uuid = { .u = { .type = BLE_UUID_TYPE_128 } };
+    if (muse_mode) {
+        const bool is_set_up = muse_link_setup_is_set_up();
+        const bool has_mg_uuid = (mg_ble_adv_uuid128() != NULL);
+        const bool turn_mg = atomic_load_explicit(&s_muse_adv_turn, memory_order_acquire);
+        const bool show_mg = has_mg_uuid && (is_set_up ? !turn_mg : turn_mg);
+        /* Rotate payloads so both Muse Link Setup (7FDD3D1C, flags 0x02/0x03)
+         * and musegadgets service UUID are discoverable on the same public address.
+         * When set up, spend 2500 ms on musegadgets UUID and 1000 ms on Link Setup (0x03);
+         * before setup, alternate 1500 ms each. */
+        adv_dur_ms = has_mg_uuid ? (is_set_up ? (show_mg ? 2500 : 1000) : 1500) : BLE_HS_FOREVER;
+        fast_pace = (esp_timer_get_time() <
+                     atomic_load_explicit(&s_muse_adv_fast_until_us, memory_order_acquire));
+
+        if (!show_mg) {
+            uint8_t raw_adv[31];
+            size_t raw_len = muse_link_setup_build_adv(raw_adv, sizeof(raw_adv));
+            if (raw_len > 0) {
+                int drc = ble_gap_adv_set_data(raw_adv, (uint8_t)raw_len);
+                if (drc == 0) {
+                    used_raw_setup_adv = true;
+                    payload_tag = is_set_up ? "mgls(0x03)" : "mgls(0x02)";
+                } else {
+                    ESP_LOGW(TAG, "ble_gap_adv_set_data(mgls) rc=%d", drc);
+                }
+            }
+        }
+        if (!used_raw_setup_adv && has_mg_uuid) {
+            memcpy(muse_uuid.value, mg_ble_adv_uuid128(), 16);
+            adv.uuids128 = &muse_uuid;
+            adv.num_uuids128 = 1;
+            adv.uuids128_is_complete = 1;
+            payload_tag = "mg_ble";
+        }
+        rsp.name = (const uint8_t *)adv_name;
+        rsp.name_len = (uint8_t)strlen(adv_name);
+        rsp.name_is_complete = 1;
+    } else {
+        adv.name = (const uint8_t *)adv_name;
+        adv.name_len = (uint8_t)strlen(adv_name);
+        adv.name_is_complete = 1;
+        rsp.uuids128 = &k_svc_uuid;
+        rsp.num_uuids128 = 1;
+        rsp.uuids128_is_complete = 1;
+    }
+#else
+    adv.name = (const uint8_t *)adv_name;
+    adv.name_len = (uint8_t)strlen(adv_name);
+    adv.name_is_complete = 1;
     rsp.uuids128 = &k_svc_uuid;
     rsp.num_uuids128 = 1;
     rsp.uuids128_is_complete = 1;
-    (void)ble_gap_adv_rsp_set_fields(&rsp);
+#endif
+    if (!used_raw_setup_adv) {
+        int frc = ble_gap_adv_set_fields(&adv);
+        if (frc != 0) {
+            ESP_LOGW(TAG, "ble_gap_adv_set_fields(%s) rc=%d", payload_tag, frc);
+        }
+    }
+    int rrc = ble_gap_adv_rsp_set_fields(&rsp);
+    if (rrc != 0) {
+        ESP_LOGW(TAG, "ble_gap_adv_rsp_set_fields(%s) rc=%d", payload_tag, rrc);
+    }
 
     struct ble_gap_adv_params adv_params = {0};
     adv_params.conn_mode = BLE_GAP_CONN_MODE_UND;
     adv_params.disc_mode = BLE_GAP_DISC_MODE_GEN;
-    adv_params.itvl_min = 0x00A0; /* 100 ms */
-    adv_params.itvl_max = 0x0100; /* 160 ms */
+    if (fast_pace) {
+        adv_params.itvl_min = BLE_GAP_ADV_ITVL_MS(30);
+        adv_params.itvl_max = BLE_GAP_ADV_ITVL_MS(50);
+    } else {
+        adv_params.itvl_min = BLE_GAP_ADV_ITVL_MS(100);
+        adv_params.itvl_max = BLE_GAP_ADV_ITVL_MS(150);
+    }
 
-    int rc = ble_gap_adv_start(s_own_addr_type, NULL, BLE_HS_FOREVER, &adv_params,
+    int rc = ble_gap_adv_start(s_own_addr_type, NULL, adv_dur_ms, &adv_params,
                                ble_gap_event_cb, NULL);
     portENTER_CRITICAL(&s_ble_mux);
     s_ble_st.advertising = (rc == 0 || rc == BLE_HS_EALREADY);
     portEXIT_CRITICAL(&s_ble_mux);
     if (rc != 0 && rc != BLE_HS_EALREADY) {
-        ESP_LOGW(TAG, "ble_gap_adv_start rc=%d", rc);
+        ESP_LOGW(TAG, "ble_gap_adv_start(%s) rc=%d", payload_tag, rc);
+    } else {
+        static uint32_t s_adv_log_cnt = 0;
+        if (s_adv_log_cnt < 6 || (s_adv_log_cnt % 30u) == 0u) {
+            ESP_LOGW(TAG, "BLE advertising %s [%s%s]", adv_name, payload_tag,
+                     fast_pace ? ",fast" : "");
+        }
+        s_adv_log_cnt++;
     }
 }
 
@@ -534,6 +620,11 @@ static const struct ble_gatt_svc_def k_gatt_svcs[] = {
 static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
 {
     (void)arg;
+    int companion_rc = 0;
+#if defined(CONFIG_MUSE_GADGET_BLE_AUDIO) && CONFIG_MUSE_GADGET_BLE_AUDIO
+    muse_link_setup_gap_event(event);
+    companion_rc = mg_ble_gap_event(event);
+#endif
     switch (event->type) {
     case BLE_GAP_EVENT_CONNECT:
         if (event->connect.status == 0) {
@@ -551,9 +642,10 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
             portENTER_CRITICAL(&s_ble_mux);
             s_ble_st.advertising = false;
             portEXIT_CRITICAL(&s_ble_mux);
+            ESP_LOGW(TAG, "BLE connect failed status=%d", event->connect.status);
             ble_start_advertising_locked_check();
         }
-        return 0;
+        return companion_rc;
 
     case BLE_GAP_EVENT_DISCONNECT:
         atomic_store_explicit(&s_abort_req, true, memory_order_release);
@@ -565,15 +657,21 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
         s_ble_st.busy = false;
         s_ble_st.mtu = 23u;
         portEXIT_CRITICAL(&s_ble_mux);
+        ESP_LOGW(TAG, "BLE client disconnected (reason=%d)", event->disconnect.reason);
+        /* Fast reconnect window (30s) immediately after disconnect */
+        atomic_store_explicit(&s_muse_adv_turn, false, memory_order_release);
+        atomic_store_explicit(&s_muse_adv_fast_until_us,
+                              esp_timer_get_time() + 30000000LL, memory_order_release);
         ble_start_advertising_locked_check();
         ble_scan_update_locked_check();
-        return 0;
+        return companion_rc;
 
     case BLE_GAP_EVENT_MTU:
         portENTER_CRITICAL(&s_ble_mux);
         s_ble_st.mtu = event->mtu.value;
         portEXIT_CRITICAL(&s_ble_mux);
-        return 0;
+        ESP_LOGW(TAG, "BLE MTU updated: %u", (unsigned)event->mtu.value);
+        return companion_rc;
 
     case BLE_GAP_EVENT_SUBSCRIBE:
         portENTER_CRITICAL(&s_ble_mux);
@@ -583,14 +681,18 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
             s_dat_sub = event->subscribe.cur_notify != 0u;
         }
         portEXIT_CRITICAL(&s_ble_mux);
-        return 0;
+        return companion_rc;
 
     case BLE_GAP_EVENT_ADV_COMPLETE:
         portENTER_CRITICAL(&s_ble_mux);
         s_ble_st.advertising = false;
         portEXIT_CRITICAL(&s_ble_mux);
+        if (event->adv_complete.reason == BLE_HS_ETIMEOUT) {
+            bool prev_turn = atomic_load_explicit(&s_muse_adv_turn, memory_order_acquire);
+            atomic_store_explicit(&s_muse_adv_turn, !prev_turn, memory_order_release);
+        }
         ble_start_advertising_locked_check();
-        return 0;
+        return companion_rc;
 
 #if defined(CONFIG_BT_NIMBLE_ROLE_OBSERVER)
     case BLE_GAP_EVENT_DISC: {
@@ -660,7 +762,7 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg)
 #endif
 
     default:
-        return 0;
+        return companion_rc;
     }
 }
 
@@ -699,9 +801,11 @@ static void ble_host_task(void *param)
 
 static bool ble_ensure_inited(void)
 {
-    if (s_nimble_inited) return true;
+    if (s_nimble_inited || s_nimble_initing) return true;
+    s_nimble_initing = true;
     esp_err_t err = nimble_port_init();
     if (err != ESP_OK) {
+        s_nimble_initing = false;
         ESP_LOGW(TAG, "nimble_port_init failed: %s", esp_err_to_name(err));
         return false;
     }
@@ -712,14 +816,45 @@ static bool ble_ensure_inited(void)
     ble_hs_cfg.sm_io_cap = BLE_SM_IO_CAP_NO_IO;
     ble_hs_cfg.sm_bonding = 1;
     ble_hs_cfg.sm_sc = 1;
+    ble_hs_cfg.sm_our_key_dist |= BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+    ble_hs_cfg.sm_their_key_dist |= BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
 
     ble_svc_gap_init();
     ble_svc_gatt_init();
+    uint8_t bt_mac[6] = {0};
+    if (esp_read_mac(bt_mac, ESP_MAC_BT) == ESP_OK) {
+        snprintf(s_muse_dev_name, sizeof(s_muse_dev_name), "MuseGadget-EMO1-%02X%02X%02X",
+                 bt_mac[3], bt_mac[4], bt_mac[5]);
+    }
     if (ble_gatts_count_cfg(k_gatt_svcs) != 0 || ble_gatts_add_svcs(k_gatt_svcs) != 0) {
         ESP_LOGW(TAG, "NimBLE GATT register failed");
         (void)nimble_port_deinit();
+        s_nimble_initing = false;
         return false;
     }
+#if defined(CONFIG_MUSE_GADGET_BLE_AUDIO) && CONFIG_MUSE_GADGET_BLE_AUDIO
+    muse_link_setup_init(bt_mac);
+    const struct ble_gatt_svc_def *mgls_svcs = muse_link_setup_services();
+    if (mgls_svcs) {
+        if (ble_gatts_count_cfg(mgls_svcs) != 0 || ble_gatts_add_svcs(mgls_svcs) != 0) {
+            ESP_LOGW(TAG, "muse_link_setup GATT register failed");
+        } else {
+            ESP_LOGW(TAG, "Home Link Setup GATT registered (7FDD3D1C)");
+        }
+    }
+    muse_ble_companion_init();
+    mg_ble_configure_host();
+    const struct ble_gatt_svc_def *mg_svcs = mg_ble_services();
+    if (mg_svcs) {
+        if (ble_gatts_count_cfg(mg_svcs) != 0 || ble_gatts_add_svcs(mg_svcs) != 0) {
+            ESP_LOGW(TAG, "muse_gadget_ble GATT register failed");
+        } else {
+            ESP_LOGW(TAG, "muse_gadget_ble GATT registered (%s)", s_muse_dev_name);
+        }
+    }
+    atomic_store_explicit(&s_muse_adv_fast_until_us,
+                          esp_timer_get_time() + 30000000LL, memory_order_release);
+#endif
     (void)ble_svc_gap_device_name_set(MP_BLE_DEVICE_NAME);
     ble_store_config_init();
 
@@ -733,12 +868,14 @@ static bool ble_ensure_inited(void)
             s_pump_task = NULL;
             ESP_LOGW(TAG, "Failed to create mp_ble_pump task");
             (void)nimble_port_deinit();
+            s_nimble_initing = false;
             return false;
         }
     }
 
     nimble_port_freertos_init(ble_host_task);
     s_nimble_inited = true;
+    s_nimble_initing = false;
     ESP_LOGW(TAG, "NimBLE BLE GATT transfer initialized (%s)", MP_BLE_DEVICE_NAME);
     return true;
 }
@@ -775,6 +912,43 @@ void mp_transfer_ble_get_status(mp_transfer_ble_status_t *out)
     portENTER_CRITICAL(&s_ble_mux);
     *out = s_ble_st;
     portEXIT_CRITICAL(&s_ble_mux);
+}
+
+void mp_transfer_ble_set_muse_mode(bool on)
+{
+    bool prev = atomic_exchange_explicit(&s_muse_adv_mode, on, memory_order_acq_rel);
+    if (on) {
+        atomic_store_explicit(&s_muse_adv_turn, false, memory_order_release);
+        atomic_store_explicit(&s_muse_adv_fast_until_us,
+                              esp_timer_get_time() + 30000000LL, memory_order_release);
+        (void)mp_transfer_ble_start();
+    }
+    if (prev != on && atomic_load_explicit(&s_hs_synced, memory_order_acquire)) {
+        (void)ble_gap_adv_stop();
+        ble_start_advertising_locked_check();
+    }
+}
+
+void mp_transfer_ble_muse_refresh_adv(bool fast_now)
+{
+    if (!s_nimble_inited || s_nimble_initing) return;
+    if (fast_now) {
+        atomic_store_explicit(&s_muse_adv_turn, false, memory_order_release);
+        atomic_store_explicit(&s_muse_adv_fast_until_us,
+                              esp_timer_get_time() + 30000000LL, memory_order_release);
+    }
+    if (!atomic_load_explicit(&s_hs_synced, memory_order_acquire)) return;
+    portENTER_CRITICAL(&s_ble_mux);
+    bool connected = (s_conn_handle != BLE_HS_CONN_HANDLE_NONE);
+    portEXIT_CRITICAL(&s_ble_mux);
+    if (connected) return;
+    (void)ble_gap_adv_stop();
+    ble_start_advertising_locked_check();
+}
+
+const char *mp_transfer_ble_muse_name(void)
+{
+    return s_muse_dev_name;
 }
 
 bool mp_ble_scan_supported(void)
@@ -892,6 +1066,21 @@ void mp_transfer_ble_stop(void)
 void mp_transfer_ble_get_status(mp_transfer_ble_status_t *out)
 {
     if (out) *out = s_sim_ble;
+}
+
+void mp_transfer_ble_set_muse_mode(bool on)
+{
+    (void)on;
+}
+
+void mp_transfer_ble_muse_refresh_adv(bool fast_now)
+{
+    (void)fast_now;
+}
+
+const char *mp_transfer_ble_muse_name(void)
+{
+    return "MuseGadget-EMO1";
 }
 
 static bool s_sim_ble_scan = false;

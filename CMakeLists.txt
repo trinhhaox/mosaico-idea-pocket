@@ -79,10 +79,31 @@ set(MOSAICO_WITH_WIFI_SETUP_UI OFF CACHE BOOL "Pocket owns direct Wi-Fi settings
 set(MOSAICO_WITH_XIAOZHI_SETUP_UI ON CACHE BOOL "Pocket voice activation" FORCE)
 include("${MOSAICO_IDEA_SDK_ROOT}/cmake/mosaico_baseline.cmake")
 
+# Meta Muse Gadget BLE + standalone Wi-Fi Noise voice components (PSRAM-backed, zero LVGL deps)
+set(_muse_sdk_comp "${CMAKE_CURRENT_LIST_DIR}/../muse_ai/sdk/esp32/components")
+if(EXISTS "${_muse_sdk_comp}/muse_gadget_ble/CMakeLists.txt")
+    list(APPEND EXTRA_COMPONENT_DIRS
+        "${_muse_sdk_comp}/muse_gadget_ble"
+        "${_muse_sdk_comp}/muse_vstream"
+        "${_muse_sdk_comp}/libsbc"
+        "${_muse_sdk_comp}/liblc3"
+        "${_muse_sdk_comp}/libopus"
+        "${_muse_sdk_comp}/muse_image_id"
+        "${_muse_sdk_comp}/log_tee"
+        "${_muse_sdk_comp}/secure_random"
+        "${_muse_sdk_comp}/noise_core"
+        "${_muse_sdk_comp}/noise_device_key_auth"
+        "${_muse_sdk_comp}/minimp3"
+        "${_muse_sdk_comp}/network_proxy"
+    )
+endif()
+
 include("${CMAKE_CURRENT_LIST_DIR}/tools/cmake/app_catalog.cmake")
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 include("${MOSAICO_IDEA_SDK_ROOT}/cmake/mosaico_retained_recovery_flash_guard.cmake")
 project(mosaico_mosaico_pocket)
+include("${CMAKE_CURRENT_LIST_DIR}/tools/cmake/muse_gadget_psram.cmake")
+pocket_muse_gadget_psram()
 
 # Check that this application satisfies the esp-mosaico-utils Recovery
 # contract (layout 2m-v2). Routine installation uses `mosaico.py iris

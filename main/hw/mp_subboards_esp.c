@@ -1046,6 +1046,27 @@ static void publish_module_state(esp_hw_state_t *hw)
     portEXIT_CRITICAL(&s_hw_mux);
 }
 
+/* Warning level: the release build compiles info logs out, and an undetected module is
+ * otherwise invisible in the field. Rate-limited, since a loose module can flap. */
+static void log_slot_change(mosaico_module_mgr_slot_t slot, const mosaico_module_mgr_info_t *info,
+                            TickType_t now)
+{
+    static uint32_t s_seen[MOSAICO_MODULE_MGR_SLOT_COUNT];
+    static TickType_t s_next[MOSAICO_MODULE_MGR_SLOT_COUNT];
+    const bool valid = info->descriptor_state == MOSAICO_MODULE_DESCRIPTOR_VALID;
+    const uint32_t board = valid ? (uint32_t)info->eeprom.board_type : 0u;
+    const uint32_t key = 1u | ((uint32_t)info->presence & 0xFu) << 1 |
+                         ((uint32_t)info->descriptor_state & 0xFu) << 5 |
+                         (info->last_error != ESP_OK ? 1u << 9 : 0u) | (board & 0xFFFFu) << 10;
+    if (key == s_seen[slot] || (int32_t)(now - s_next[slot]) < 0) return;
+    s_seen[slot] = key;
+    s_next[slot] = now + pdMS_TO_TICKS(3000);
+    ESP_LOGW(TAG, "Slot %s: presence=%d descriptor=%d board=0x%x err=%s",
+             slot == MOSAICO_MODULE_MGR_SLOT_LEFT ? "LEFT" : "RIGHT",
+             (int)info->presence, (int)info->descriptor_state, (unsigned)board,
+             esp_err_to_name(info->last_error));
+}
+
 static void poll_modules(esp_hw_state_t *hw, TickType_t now)
 {
     if (!hw->mgr_started) {
@@ -1084,6 +1105,8 @@ static void poll_modules(esp_hw_state_t *hw, TickType_t now)
     mosaico_module_mgr_info_t rinfo = {0};
     const bool l_ok = (mosaico_module_mgr_get_info(MOSAICO_MODULE_MGR_SLOT_LEFT, &linfo) == ESP_OK);
     const bool r_ok = (mosaico_module_mgr_get_info(MOSAICO_MODULE_MGR_SLOT_RIGHT, &rinfo) == ESP_OK);
+    if (l_ok) log_slot_change(MOSAICO_MODULE_MGR_SLOT_LEFT, &linfo, now);
+    if (r_ok) log_slot_change(MOSAICO_MODULE_MGR_SLOT_RIGHT, &rinfo, now);
 
     /* Shared-bus transient error grace for actively streaming camera */
     const bool cam_grace = (hw->cam != NULL && !hw->cam_closing && hw->cam_streaming &&
@@ -1413,7 +1436,7 @@ static esp_err_t camera_open_stream(esp_hw_state_t *hw)
     hw->cam_started_tick = xTaskGetTickCount();
     hw->cam_last_frame_tick = 0;
     hw->cam_flash_applied = false;
-    ESP_LOGI(TAG, "Camera DVP stream started (640x480 UYVY -> 240x180 RGB565)");
+    ESP_LOGW(TAG, "Camera DVP stream started (640x480 UYVY -> 240x180 RGB565)");
     return ESP_OK;
 }
 
@@ -1439,7 +1462,10 @@ static void poll_camera(esp_hw_state_t *hw, TickType_t now)
         if ((int32_t)(now - hw->cam_retry_at) < 0) return;
         esp_err_t err = camera_open_stream(hw);
         if (err != ESP_OK) {
-            ESP_LOGW(TAG, "Camera open failed: %s", esp_err_to_name(err));
+            const uint32_t dma_caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA;
+            ESP_LOGW(TAG, "Camera open failed: %s (DMA RAM free=%u largest=%u)", esp_err_to_name(err),
+                     (unsigned)heap_caps_get_free_size(dma_caps),
+                     (unsigned)heap_caps_get_largest_free_block(dma_caps));
             if (hw->cam) (void)camera_close_step(hw);
             hw->cam_retry_at = xTaskGetTickCount() + pdMS_TO_TICKS(HW_CAM_RETRY_MS);
             hw->cam_port_checked = false;

@@ -1,0 +1,24 @@
+{
+  "id": 43,
+  "slug": "muse_ai",
+  "zh": "Muse AI",
+  "en": "Muse AI",
+  "template": "control",
+  "icon": "scope",
+  "aliases": [
+    "muse",
+    "muse ai",
+    "muse assistant",
+    "缪斯",
+    "缪斯ai"
+  ],
+  "actions": [
+    "status",
+    "call",
+    "stop",
+    "lang",
+    "camera",
+    "bg_mode"
+  ],
+  "service": true
+}

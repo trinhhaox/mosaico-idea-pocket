@@ -62,6 +62,9 @@ void mp_transfer_ble_set_echo_delete_cb(mp_transfer_ble_echo_del_cb_t cb);
 bool mp_transfer_ble_start(void);
 void mp_transfer_ble_stop(void);
 void mp_transfer_ble_get_status(mp_transfer_ble_status_t *out);
+void mp_transfer_ble_set_muse_mode(bool on);
+void mp_transfer_ble_muse_refresh_adv(bool fast_now);
+const char *mp_transfer_ble_muse_name(void);
 
 /* On-demand bounded BLE Observer scan sharing the NimBLE host on Core 0. */
 bool mp_ble_scan_supported(void);
