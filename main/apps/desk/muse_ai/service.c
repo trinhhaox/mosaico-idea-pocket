@@ -114,12 +114,12 @@ void muse_prefs_load(mp_ctx_t *ctx, muse_ai_prefs_t *out)
     memset(out, 0, sizeof(*out));
     if (ctx && mp_app_read(ctx, MP_ID_MUSE_AI, out, sizeof(*out)) &&
         out->magic == MUSE_PREFS_MAGIC && out->version == MUSE_PREFS_VERSION) {
-        if (out->lang > MUSE_LANG_ZH) out->lang = MUSE_LANG_VI;
+        if (out->lang > MUSE_LANG_ZH) out->lang = MUSE_LANG_AUTO;
         return;
     }
     out->magic = MUSE_PREFS_MAGIC;
     out->version = MUSE_PREFS_VERSION;
-    out->lang = MUSE_LANG_VI;
+    out->lang = MUSE_LANG_AUTO;
     out->flags = MUSE_FLAG_BG_EXCLUSIVE | MUSE_FLAG_SPEAKER_ON;
     out->voice_turns = 0;
 }
@@ -221,7 +221,7 @@ void muse_bg_snapshot(mp_ctx_t *ctx, muse_bg_snapshot_t *out)
     out->connecting = s_bg.connecting;
     out->notice_active = s_bg.notice_active;
     out->asleep = s_bg.asleep;
-    out->token_set = cst.token_present || ((s_bg.prefs.flags & MUSE_FLAG_TOKEN_SET) != 0);
+    out->token_set = cst.token_present;
     out->pair_confirm_armed = muse_link_setup_confirm_armed();
     out->setup_complete = muse_link_setup_is_set_up();
     snprintf(out->vm_name, sizeof(out->vm_name), "%s", cst.vm_name);
@@ -247,6 +247,8 @@ static bool muse_available(mp_ctx_t *ctx, muse_lang_t lang)
                  ? muse_tr(lang, "Đang chờ Wi-Fi kết nối tới Muse AI...",
                            "Waiting for Wi-Fi to reach Muse AI...",
                            "正在等待 Wi-Fi 连接 Muse AI...")
+                 : !muse_cloud_sdk_token()
+                 ? muse_tr(lang, MUSE_NEED_TOKEN_VI, MUSE_NEED_TOKEN_EN, MUSE_NEED_TOKEN_ZH)
                  : muse_tr(lang, "Mở app Muse trên điện thoại để kích hoạt lần đầu",
                            "Open Muse app on phone for one-time setup",
                            "请打开手机 Muse App 完成首次激活"));
@@ -379,18 +381,6 @@ bool muse_bg_toggle_ble_pair(mp_ctx_t *ctx)
     s_bg.prefs.flags &= (uint8_t)~MUSE_FLAG_BLE_PAIRED;
     muse_prefs_save(ctx, &s_bg.prefs);
     return false;
-}
-
-bool muse_bg_set_token_demo(mp_ctx_t *ctx, bool set)
-{
-    ensure_init(ctx);
-    if (set) {
-        s_bg.prefs.flags |= MUSE_FLAG_TOKEN_SET;
-    } else {
-        s_bg.prefs.flags &= (uint8_t)~MUSE_FLAG_TOKEN_SET;
-    }
-    muse_prefs_save(ctx, &s_bg.prefs);
-    return set;
 }
 
 #ifdef ESP_PLATFORM

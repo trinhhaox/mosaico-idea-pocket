@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "muse_link_setup.h"
+#include "muse_cloud.h"
 #include "muse_wifi_voice.h"
 
 #include <stdatomic.h>
@@ -168,14 +169,9 @@ static int cb_erase(void *ctx)
 static const char *cb_sdk_token(void *ctx, size_t *len)
 {
     (void)ctx;
-#ifdef MUSE_BUILD_SDK_TOKEN
-    if (MUSE_BUILD_SDK_TOKEN[0] != '\0') {
-        if (len) *len = strlen(MUSE_BUILD_SDK_TOKEN);
-        return MUSE_BUILD_SDK_TOKEN;
-    }
-#endif
-    if (len) *len = 0;
-    return NULL;
+    const char *token = muse_cloud_sdk_token();
+    if (len) *len = token ? strlen(token) : 0;
+    return token;
 }
 
 static bool cb_set_up(void *ctx)

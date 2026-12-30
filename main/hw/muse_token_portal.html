@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Muse SDK token</title>
+<style>
+body{margin:0;background:#0a0b10;color:#f2efff;font:17px/1.5 system-ui,sans-serif}
+main{max-width:440px;margin:0 auto;padding:32px 20px}
+h1{font-size:24px;margin:0 0 12px}
+p,li{color:#c3bddb}ol{padding-left:22px}a{color:#4be6c4;word-break:break-all}
+label{display:block;margin:20px 0 6px}
+input{box-sizing:border-box;width:100%;padding:14px;border:1px solid #4a4370;border-radius:12px;background:#1a1530;color:inherit;font:16px ui-monospace,monospace}
+button{width:100%;margin-top:14px;padding:14px;border:0;border-radius:12px;background:#4be6c4;color:#0a0b10;font:600 17px system-ui}
+button:disabled{opacity:.5}
+#m{min-height:26px;color:#4be6c4}#m.bad{color:#ff8a8a}
+</style>
+</head>
+<body><main>
+<h1 data-t="h"></h1>
+<ol><li><span data-t="a"></span> <a href="https://gadgets.muse.ai/settings/sdk-tokens" target="_blank" rel="noreferrer">gadgets.muse.ai/settings/sdk-tokens</a></li><li data-t="b"></li><li data-t="c"></li></ol>
+<form id="f"><label for="k" data-t="l"></label>
+<input id="k" type="password" placeholder="mgst_…" maxlength="63" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+<button id="s" data-t="s"></button></form>
+<p id="m" role="status"></p>
+<p data-t="n"></p>
+</main>
+<script>
+const T={
+en:{h:'Add your Muse SDK token',a:'Sign in and create a token at',b:'Paste it below and save.',c:'Open the Muse app and pair this device.',l:'SDK token',s:'Save on device',n:'The token is saved only on this device. Do not share it with anyone.',ok:'Saved. Now pair in the Muse app.',bad:'That is not a valid token. It starts with mgst_.',err:'Could not reach the device. Scan the QR code again.'},
+vi:{h:'Nhập SDK token của bạn',a:'Đăng nhập và tạo token tại',b:'Dán token vào ô dưới rồi lưu.',c:'Mở app Muse và ghép đôi thiết bị này.',l:'SDK token',s:'Lưu vào thiết bị',n:'Token chỉ lưu trên thiết bị này. Đừng chia sẻ cho người khác.',ok:'Đã lưu. Giờ hãy ghép đôi trong app Muse.',bad:'Token không hợp lệ. Token bắt đầu bằng mgst_.',err:'Không kết nối được thiết bị. Hãy quét lại mã QR.'},
+zh:{h:'填写你的 Muse SDK 令牌',a:'登录并创建令牌：',b:'粘贴到下方并保存。',c:'打开 Muse App 配对此设备。',l:'SDK 令牌',s:'保存到设备',n:'令牌只保存在此设备上，请勿分享给他人。',ok:'已保存，请在 Muse App 中配对。',bad:'令牌无效，应以 mgst_ 开头。',err:'无法连接设备，请重新扫码。'}};
+const g=(navigator.language||'en').slice(0,2),L=T[g]||T.en,$=i=>document.getElementById(i),K=location.hash.slice(1);
+document.documentElement.lang=T[g]?g:'en';
+document.querySelectorAll('[data-t]').forEach(e=>e.textContent=L[e.dataset.t]);
+function say(t,bad){$('m').textContent=t;$('m').className=bad?'bad':'';}
+$('f').onsubmit=async e=>{
+  e.preventDefault();const v=$('k').value.trim();
+  if(!/^mgst_[A-Za-z0-9_-]+$/.test(v))return say(L.bad,true);
+  $('s').disabled=true;
+  try{
+    const r=await fetch('/api/token',{method:'POST',headers:{'X-Pocket-Key':K},body:v});
+    if(r.ok){$('k').value='';say(L.ok);return;}
+    say(r.status===400?L.bad:L.err,true);
+  }catch(_){say(L.err,true);}
+  $('s').disabled=false;
+};
+</script>
+</body></html>

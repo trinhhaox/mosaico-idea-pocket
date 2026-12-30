@@ -8,6 +8,7 @@
 #include "mp_ui.h"
 #include "muse_ble_bridge.h"
 #include "muse_cloud.h"
+#include "mp_transfer_http.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -18,7 +19,13 @@
 #define MUSE_FLAG_BG_EXCLUSIVE  (1u << 0) /* Option B: hold mic/speaker in background, suppress XiaoZhi */
 #define MUSE_FLAG_SPEAKER_ON    (1u << 1)
 #define MUSE_FLAG_BLE_PAIRED    (1u << 2)
-#define MUSE_FLAG_TOKEN_SET     (1u << 3)
+
+#define MUSE_NEED_TOKEN_VI "Chạm bánh răng → Máy chủ Muse để nhập SDK Token"
+#define MUSE_NEED_TOKEN_EN "Tap the gear → Muse Cloud to add your SDK token"
+#define MUSE_NEED_TOKEN_ZH "点击齿轮 → Muse 云端，填写 SDK 令牌"
+
+#define MUSE_QR_SIZE            200
+#define MUSE_QR_STRIDE          ((MUSE_QR_SIZE + 7) / 8)
 
 /* Official Muse AI palette from projects/muse_ai (muse_home.c & cover.png) */
 #define MUSE_RGB_BG             0x0A0B10u
@@ -126,6 +133,11 @@ typedef struct {
     bool has_last_tap;
     int16_t last_tap_x, last_tap_y;
     uint32_t last_tap_ms;
+    bool token_portal;       /* the SDK token page is running and its QR is on screen */
+    bool qr_ready;
+    mp_transfer_http_status_t http_st;
+    char qr_text[sizeof(((mp_transfer_http_status_t *)0)->qr_url)];
+    uint8_t qr_bits[MUSE_QR_SIZE * MUSE_QR_STRIDE];
 } app_state_t;
 
 /* Shared geometry boxes (Muse AI 480x480 layout, synced between view.c and app.c). */
@@ -177,7 +189,6 @@ void muse_bg_stop_call(mp_ctx_t *ctx);
 void muse_bg_ptt_begin(mp_ctx_t *ctx);
 void muse_bg_ptt_end(mp_ctx_t *ctx);
 bool muse_bg_toggle_ble_pair(mp_ctx_t *ctx);
-bool muse_bg_set_token_demo(mp_ctx_t *ctx, bool set);
 bool muse_bg_capture_camera(mp_ctx_t *ctx);
 void muse_bg_set_camera_tab(bool active);
 bool muse_bg_camera_wanted(void);

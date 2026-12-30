@@ -99,6 +99,7 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
             "hw/pocket_share.html:pocket_share_html_gz"
             "hw/badge_portal.html:badge_portal_html_gz"
             "hw/undercover_portal.html:undercover_portal_html_gz"
+            "hw/muse_token_portal.html:muse_token_portal_html_gz"
         ZLIB_HDR
             "../tools/pocket_link/shortcuts/发到 Pocket.shortcut:pocket_shortcut_z"
     )
@@ -216,26 +217,13 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
         endif()
     endif()
 endif()
-set(_muse_token_file "$ENV{HOME}/.config/muse-gadgets/sdkconfig.sdk_token")
-if(EXISTS "${_muse_token_file}" AND EXISTS "${CMAKE_CURRENT_LIST_DIR}/apps/desk/muse_ai/muse_cloud.c")
-    file(STRINGS "${_muse_token_file}" _muse_tok_lines REGEX "^CONFIG_GADGET_SDK_TOKEN=")
-    if(_muse_tok_lines)
-        list(GET _muse_tok_lines 0 _muse_tok_line)
-        string(REGEX REPLACE "^CONFIG_GADGET_SDK_TOKEN=\"(.*)\"$" "\\1" _muse_tok_val "${_muse_tok_line}")
-        if(NOT _muse_tok_val STREQUAL "")
-            set_property(SOURCE "${CMAKE_CURRENT_LIST_DIR}/apps/desk/muse_ai/muse_cloud.c"
-                         APPEND PROPERTY COMPILE_DEFINITIONS
-                         "MUSE_BUILD_SDK_TOKEN=\"${_muse_tok_val}\"")
-            if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/apps/desk/muse_ai/muse_link_setup.c")
-                set_property(SOURCE "${CMAKE_CURRENT_LIST_DIR}/apps/desk/muse_ai/muse_link_setup.c"
-                             APPEND PROPERTY COMPILE_DEFINITIONS
-                             "MUSE_BUILD_SDK_TOKEN=\"${_muse_tok_val}\"")
-            endif()
-            if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/apps/desk/muse_ai/muse_wifi_voice.c")
-                set_property(SOURCE "${CMAKE_CURRENT_LIST_DIR}/apps/desk/muse_ai/muse_wifi_voice.c"
-                             APPEND PROPERTY COMPILE_DEFINITIONS
-                             "MUSE_BUILD_SDK_TOKEN=\"${_muse_tok_val}\"")
-            endif()
-        endif()
-    endif()
+# Off by default: an SDK token is personal, so an image that holds one must never be shared.
+option(POCKET_MUSE_EMBED_SDK_TOKEN "Build the owner's Muse SDK token into the firmware" OFF)
+if(POCKET_MUSE_EMBED_SDK_TOKEN)
+    set(_muse_token_file "$ENV{HOME}/.config/muse-gadgets/sdkconfig.sdk_token")
+    file(STRINGS "${_muse_token_file}" _muse_tok_line REGEX "^CONFIG_GADGET_SDK_TOKEN=" LIMIT_COUNT 1)
+    string(REGEX REPLACE "^CONFIG_GADGET_SDK_TOKEN=\"(.*)\"$" "\\1" _muse_tok_val "${_muse_tok_line}")
+    set_property(SOURCE "${CMAKE_CURRENT_LIST_DIR}/apps/desk/muse_ai/muse_cloud.c"
+                 APPEND PROPERTY COMPILE_DEFINITIONS "MUSE_BUILD_SDK_TOKEN=\"${_muse_tok_val}\"")
+    message(WARNING "This firmware contains your Muse SDK token: do not share it")
 endif()

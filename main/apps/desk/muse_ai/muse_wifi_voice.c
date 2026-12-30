@@ -15,6 +15,7 @@
 
 #include "muse_account_api.h"
 #include "muse_chat.h"
+#include "muse_cloud.h"
 #include "muse_link.h"
 #include "muse_link_setup.h"
 #include "muse_presence.h"
@@ -281,9 +282,7 @@ void muse_wifi_voice_init(void)
                                           NULL, 0, NULL, 0, NULL, NULL) && node_id[0]) {
         strlcpy(s_node_id, node_id, sizeof(s_node_id));
     }
-#ifdef MUSE_BUILD_SDK_TOKEN
-    vm_api_set_sdk_token(MUSE_BUILD_SDK_TOKEN);
-#endif
+    vm_api_set_sdk_token(muse_cloud_sdk_token());
     muse_voice_call_set_page(CALL_PAGE_BYTES);
     muse_presence_init();
     muse_chat_start();

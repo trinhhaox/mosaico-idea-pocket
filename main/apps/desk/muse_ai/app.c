@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "app_private.h"
+#include "mp_hw_bridge.h"
 #include "muse_link_setup.h"
+#include "muse_token_portal.h"
 
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 static void cycle_language(mp_ctx_t *ctx, app_state_t *s)
 {
@@ -72,6 +76,54 @@ static void capture_photo(mp_ctx_t *ctx, app_state_t *s)
     muse_bg_snapshot(ctx, &s->snap);
 }
 
+static void close_token_portal(app_state_t *s)
+{
+    if (!s->token_portal) return;
+    muse_token_portal_stop();
+    s->token_portal = false;
+    s->qr_ready = false;
+    s->qr_text[0] = '\0';
+}
+
+static void open_token_portal(mp_ctx_t *ctx, app_state_t *s)
+{
+    s->token_portal = muse_token_portal_start();
+    if (s->token_portal || !ctx->toast) return;
+    muse_lang_t lang = muse_effective_lang(ctx, s->prefs.lang);
+    ctx->toast(ctx, muse_tr(lang, "Không mở được trang nhập Token", "Couldn't open the token page",
+                            "无法打开令牌页面"));
+}
+
+static void tick_token_portal(mp_ctx_t *ctx, app_state_t *s)
+{
+    char token[MUSE_SDK_TOKEN_CAP];
+    if (!s->token_portal) return;
+    mp_transfer_http_poll();
+    mp_transfer_http_get_status(&s->http_st);
+    if (!s->http_st.running) {
+        close_token_portal(s);
+        return;
+    }
+    if (strcmp(s->qr_text, s->http_st.qr_url) != 0) {
+        snprintf(s->qr_text, sizeof(s->qr_text), "%s", s->http_st.qr_url);
+        s->qr_ready = s->qr_text[0] &&
+                      mp_hw_qr_render(s->qr_text, MUSE_QR_SIZE, s->qr_bits, MUSE_QR_STRIDE);
+    }
+    if (!muse_token_portal_take(token, sizeof(token))) return;
+    bool saved = muse_cloud_set_token(token);
+    memset(token, 0, sizeof(token));
+    close_token_portal(s);
+    muse_bg_snapshot(ctx, &s->snap);
+    if (ctx->toast) {
+        muse_lang_t lang = muse_effective_lang(ctx, s->prefs.lang);
+        ctx->toast(ctx, saved ? muse_tr(lang, "Đã lưu Token. Mở app Muse để ghép đôi",
+                                        "Token saved. Open the Muse app to pair",
+                                        "令牌已保存，请打开 Muse App 配对")
+                              : muse_tr(lang, "Không lưu được Token", "Couldn't save the token",
+                                        "令牌保存失败"));
+    }
+}
+
 static void enter(mp_ctx_t *ctx, void *state, uint8_t tab)
 {
     app_state_t *s = state;
@@ -104,6 +156,13 @@ static void tick(mp_ctx_t *ctx, void *state, uint32_t dt_ms)
         s->last_vs = s->snap.voice_state;
         s->mode_enter_ms = s->anim_ms;
     }
+    tick_token_portal(ctx, s);
+}
+
+static void leave(mp_ctx_t *ctx, void *state)
+{
+    (void)ctx;
+    close_token_portal(state);
 }
 
 static void input(mp_ctx_t *ctx, void *state, const mp_input_evt_t *ev)
@@ -118,6 +177,14 @@ static void input(mp_ctx_t *ctx, void *state, const mp_input_evt_t *ev)
             muse_bg_snapshot(ctx, &s->snap);
             if (ctx && ctx->haptic) ctx->haptic(ctx, MP_HAPTIC_DOUBLE);
             return;
+        }
+        return;
+    }
+
+    if (s->token_portal) {
+        if (ev->type == MP_INP_BOOT_CLICK ||
+            (ev->type == MP_INP_TAP && mp_box_hit(muse_back_box, ev->x, ev->y))) {
+            close_token_portal(s);
         }
         return;
     }
@@ -248,6 +315,8 @@ static void input(mp_ctx_t *ctx, void *state, const mp_input_evt_t *ev)
         } else if (mp_box_hit(muse_setup_rows[3], ev->x, ev->y)) {
             if (!s->snap.wifi_online && ctx && ctx->open_wifi_setup) {
                 ctx->open_wifi_setup(ctx);
+            } else if (!s->snap.token_set || !s->snap.setup_complete) {
+                open_token_portal(ctx, s);
             } else {
                 muse_cloud_request_sync();
                 muse_bg_snapshot(ctx, &s->snap);
@@ -266,6 +335,10 @@ static bool on_back(mp_ctx_t *ctx, void *state)
 {
     (void)ctx;
     app_state_t *s = state;
+    if (s->token_portal) {
+        close_token_portal(s);
+        return true;
+    }
     if (s->tab != MUSE_TAB_TALK) {
         s->tab = MUSE_TAB_TALK;
         return true;
@@ -285,6 +358,7 @@ const mp_app_desc_t mp_app_muse_ai = {
              MP_APP_FLAG_NEEDS_CAMERA | MP_APP_FLAG_BOOT_HOLD_OWNED,
     .state_size = sizeof(app_state_t),
     .on_enter = enter,
+    .on_exit = leave,
     .on_tick = tick,
     .on_render = muse_ai_render,
     .on_input = input,

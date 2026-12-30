@@ -278,6 +278,8 @@ static void render_home_tab(mp_canvas_t *fb, const mp_ctx_t *ctx,
             sub_txt = muse_tr(lang, "SDK Token bị từ chối (401)",
                               "SDK Token rejected (401)",
                               "SDK 令牌无效 (401)");
+        } else if (!s->snap.token_set && !s->snap.setup_complete) {
+            sub_txt = muse_tr(lang, MUSE_NEED_TOKEN_VI, MUSE_NEED_TOKEN_EN, MUSE_NEED_TOKEN_ZH);
         }
     }
     if (!sub_txt || !sub_txt[0]) {
@@ -478,6 +480,34 @@ static void render_setup_tab(mp_canvas_t *fb, const mp_ctx_t *ctx,
     draw_page_dots(fb, s->tab);
 }
 
+static void render_token_portal(mp_canvas_t *fb, const mp_ctx_t *ctx,
+                                const app_state_t *s, muse_lang_t lang)
+{
+    enum { PLATE = MUSE_QR_SIZE + 28, PX = (MP_LCD_W - PLATE) / 2, PY = 128 };
+    const uint16_t c_text = mp_rgb565(MUSE_RGB_TEXT);
+    const uint16_t c_dim  = mp_rgb565(MUSE_RGB_DIM);
+    draw_top_chrome(fb, ctx, s, lang, "SDK Token");
+    mp_ui_label(fb, (mp_box_t){40, 88, 400, 30}, MP_FONT_BODY, MP_ALIGN_CENTER,
+                muse_tr(lang, "Quét mã bằng điện thoại", "Scan with your phone", "手机扫码填写"), c_text);
+    mp_gfx_fill_round_rect(fb, PX, PY, PLATE, PLATE, 18, MP_C_WHITE);
+    if (s->qr_ready && fb->pixels && fb->width >= MP_LCD_W && fb->height >= PY + PLATE) {
+        const int x0 = PX + (PLATE - MUSE_QR_SIZE) / 2, y0 = PY + (PLATE - MUSE_QR_SIZE) / 2;
+        for (int y = 0; y < MUSE_QR_SIZE; ++y) {
+            const uint8_t *row = &s->qr_bits[y * MUSE_QR_STRIDE];
+            uint16_t *dst = &fb->pixels[(y0 + y) * fb->width + x0];
+            for (int x = 0; x < MUSE_QR_SIZE; ++x) {
+                if (row[x >> 3] & (uint8_t)(0x80u >> (x & 7))) dst[x] = MP_C_BG;
+            }
+        }
+        mp_canvas_mark_dirty(fb, x0, y0, MUSE_QR_SIZE, MUSE_QR_SIZE);
+    }
+    mp_ui_label(fb, (mp_box_t){40, 368, 400, 26}, MP_FONT_SM, MP_ALIGN_CENTER,
+                muse_tr(lang, "Điện thoại phải cùng mạng Wi-Fi", "Phone must be on the same Wi-Fi",
+                        "手机需连接同一 Wi-Fi"), c_dim);
+    mp_ui_label(fb, (mp_box_t){40, 396, 400, 26}, MP_FONT_SM, MP_ALIGN_CENTER,
+                "gadgets.muse.ai", mp_rgb565(MUSE_RGB_OK));
+}
+
 void muse_ai_render(mp_ctx_t *ctx, void *state, mp_canvas_t *fb)
 {
     const app_state_t *s = state;
@@ -486,7 +516,9 @@ void muse_ai_render(mp_ctx_t *ctx, void *state, mp_canvas_t *fb)
     mp_canvas_clear(fb, mp_rgb565(MUSE_RGB_BG));
     draw_screen_rim(fb, s);
 
-    if (s->tab == MUSE_TAB_TALK) {
+    if (s->token_portal) {
+        render_token_portal(fb, ctx, s, lang);
+    } else if (s->tab == MUSE_TAB_TALK) {
         render_home_tab(fb, ctx, s, lang);
     } else if (s->tab == MUSE_TAB_CAMERA) {
         render_camera_tab(fb, ctx, s, lang);

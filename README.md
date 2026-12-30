@@ -19,6 +19,10 @@ Swipe down from the top and tap the bell to open notifications. The most recent 
 
 [Vibe settings](docs/VIBE_SETTINGS.md) include the original icons, drag feedback, shared keys, and a 30% Eco brightness cap. Factory reset offers three scopes (system only, also erase photos, or erase all data); the default keeps NAND files, media-wiping modes require mounted NAND, and formatting requires a separate confirmation in Vibe Mode.
 
+## Muse AI (community branch)
+
+This branch adds a Muse AI voice app and turns XiaoZhi voice off. See [Building Muse AI](docs/MUSE_AI.md).
+
 ## Architecture Highlights
 
 - **SDK Contract**: Mosaico IDEA SDK `>=0.9.0`, ABI v3 (`product_descriptor_get()`, `product_board_config_get()`), scaffold revision 5, ESP-GSP display/touch integration, NVS persistent configuration store.

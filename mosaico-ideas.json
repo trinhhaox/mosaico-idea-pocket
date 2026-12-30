@@ -1,61 +1,38 @@
 {
   "schema": "mosaico-ideas/project-release/1",
   "project": {
-    "title": "Mosaico Pocket",
+    "title": "Pocket + Muse AI (community build)",
     "content_type": "software",
-    "category_id": 30,
-    "boards": [],
-    "tags": [
-      "Mosaico Pocket",
-      "效率工具",
-      "桌面时钟",
-      "番茄钟",
-      "AI小智",
-      "桌面生态",
-      "电子鱼缸",
-      "桌宠",
-      "股市行情",
-      "每日灵签",
-      "天气地球",
-      "调音器",
-      "多任务",
-      "休闲街机"
-    ],
+    "category_id": 29,
+    "tags": ["Muse AI", "voice", "assistant", "vietnamese", "Mosaico Pocket", "community"],
     "external_links": [
       {
         "label": "GitHub",
-        "url": "https://github.com/esp-mosaico/mosaico-idea-pocket",
+        "url": "https://github.com/trinhhaox/mosaico-idea-pocket/tree/feat/muse-ai",
         "platform": "github"
       }
     ]
   },
-  "firmware": "build_esp32s31/mosaico_mosaico_pocket-v1.3.2-vibe-compat.irisfw",
+  "firmware": ".cache/pocket/mosaico_mosaico_pocket-v1.3.2-vibe-compat.irisfw",
   "website": {
-    "readme": "website/README.md",
-    "changelog": "website/CHANGELOG.md",
-    "covers": [
-      "website/covers/cover-hero.png",
-      "website/covers/cover-desk-eco.png",
-      "website/covers/cover-fortune.png",
-      "website/covers/cover-tools-music.png",
-      "website/covers/cover-games-ai.png"
-    ]
+    "readme": "website/muse/README.md",
+    "covers": ["website/muse/cover.png"]
   },
   "device": {
-    "default_locale": "zh-CN",
+    "default_locale": "en",
     "presentations": {
-      "zh-CN": {
-        "mode": "generate",
-        "name": "Mosaico Pocket",
-        "description": "43合1随身桌面微应用系统：含小智语音、电子鱼缸、天气地球、网易云/电台、效率工具与街机。",
-        "font": "device/NotoSansSC-Idea.otf",
-        "icon": "device/icon.png"
-      },
       "en": {
         "mode": "generate",
-        "name": "Mosaico Pocket",
-        "description": "43-in-1 pocket desktop OS: XiaoZhi AI, aquarium, 3D weather globe, radio/music, tools & arcade.",
-        "font": "device/NotoSansSC-Idea.otf",
+        "name": "Pocket + Muse AI",
+        "description": "Community Mosaico Pocket with a Muse AI voice app. Needs your own Muse account and SDK token. XiaoZhi voice is off.",
+        "font": "device/NotoSansSC-Muse.otf",
+        "icon": "device/icon.png"
+      },
+      "zh-CN": {
+        "mode": "generate",
+        "name": "Pocket + Muse AI",
+        "description": "社区版 Mosaico Pocket，新增 Muse AI 语音应用。需自备 Muse 账号和 SDK 令牌；小智语音已关闭。",
+        "font": "device/NotoSansSC-Muse.otf",
         "icon": "device/icon.png"
       }
     }

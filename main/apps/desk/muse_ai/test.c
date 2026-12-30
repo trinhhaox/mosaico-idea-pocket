@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "app_private.h"
 #include "mp_shell.h"
+#include "muse_token_portal.h"
 
 #include <assert.h>
 #include <stdlib.h>
@@ -20,27 +21,23 @@ int main(void)
     assert(mp_layout_find(&st, id) >= 0);
     assert(mp_layout_remove(&st, id) && mp_layout_restore(&st, id));
 
-    /* 2. Open Muse AI: default is VI + Option B background exclusive ON */
+    /* 2. Open Muse AI: follows the device language + Option B background exclusive ON */
     mp_shell_open_app(sh, id, 0);
     assert(sh->active_app == id);
     assert(muse_bg_is_xiaozhi_suppressed());
-
-    /* 3. Cycle languages via top language pill (VI -> EN -> ZH -> VI) */
-    mp_shell_pointer(sh, true, 355, 48, 100);
-    mp_shell_pointer(sh, false, 355, 48, 120);
     muse_ai_prefs_t prefs;
     muse_prefs_load(&sh->ctx, &prefs);
-    assert(prefs.lang == MUSE_LANG_EN);
+    assert(prefs.lang == MUSE_LANG_AUTO);
 
-    mp_shell_pointer(sh, true, 355, 48, 700);
-    mp_shell_pointer(sh, false, 355, 48, 720);
-    muse_prefs_load(&sh->ctx, &prefs);
-    assert(prefs.lang == MUSE_LANG_ZH);
-
-    mp_shell_pointer(sh, true, 355, 48, 1300);
-    mp_shell_pointer(sh, false, 355, 48, 1320);
-    muse_prefs_load(&sh->ctx, &prefs);
-    assert(prefs.lang == MUSE_LANG_VI);
+    /* 3. Cycle languages via top language pill (device language -> ... -> VI) */
+    muse_lang_t want = muse_effective_lang(&sh->ctx, prefs.lang);
+    for (uint32_t t = 100; t <= 1300; t += 600) {
+        want = want == MUSE_LANG_VI ? MUSE_LANG_EN : want == MUSE_LANG_EN ? MUSE_LANG_ZH : MUSE_LANG_VI;
+        mp_shell_pointer(sh, true, 355, 48, t);
+        mp_shell_pointer(sh, false, 355, 48, t + 20);
+        muse_prefs_load(&sh->ctx, &prefs);
+        assert(prefs.lang == want);
+    }
 
     /* 4. Toggle speaker button (bottom-left) and Live Voice Call (bottom-right) */
     mp_shell_pointer(sh, true, 72, 410, 1900);
@@ -140,6 +137,36 @@ int main(void)
 
     assert(desc->on_mcp_cmd(&sh->ctx, sh->app_arena, "bg_mode", 0, NULL, reply, sizeof(reply)));
     assert(!muse_bg_is_xiaozhi_suppressed());
+
+    /* 9. Without a token, the Muse Cloud row opens the token page; a valid one closes it */
+    assert(muse_sdk_token_valid("mgst_Abc-123_x"));
+    assert(!muse_sdk_token_valid(NULL) && !muse_sdk_token_valid("") && !muse_sdk_token_valid("mgst_"));
+    assert(!muse_sdk_token_valid("abc_123") && !muse_sdk_token_valid("mgst_a b"));
+    char longest[80] = "mgst_";
+    memset(longest + 5, 'a', 58);
+    assert(muse_sdk_token_valid(longest));
+    longest[63] = 'a';
+    assert(!muse_sdk_token_valid(longest));
+
+    app_state_t *s = (app_state_t *)sh->app_arena;
+    sh->sensors.wifi_online = true;
+    desc->on_tick(&sh->ctx, s, 16);
+    assert(s->snap.wifi_online && !s->snap.token_set);
+    s->tab = MUSE_TAB_SETUP;
+    tap = (mp_input_evt_t){ .type = MP_INP_TAP, .x = 240, .y = 368, .now_ms = 20000 };
+    desc->on_input(&sh->ctx, s, &tap);
+    desc->on_tick(&sh->ctx, s, 16);
+    assert(s->token_portal && strcmp(mp_transfer_http_active_tag(), "muse_token") == 0);
+    assert(desc->on_back(&sh->ctx, s) && !s->token_portal && s->tab == MUSE_TAB_SETUP);
+    assert(!mp_transfer_http_active_tag()[0]);
+
+    desc->on_input(&sh->ctx, s, &tap);
+    assert(s->token_portal && !muse_token_portal_sim_submit("not a token"));
+    desc->on_tick(&sh->ctx, s, 16);
+    assert(s->token_portal && !s->snap.token_set);
+    assert(muse_token_portal_sim_submit("mgst_test"));
+    desc->on_tick(&sh->ctx, s, 16);
+    assert(!s->token_portal && s->snap.token_set);
 
     mp_shell_deinit(sh);
     free(sh);

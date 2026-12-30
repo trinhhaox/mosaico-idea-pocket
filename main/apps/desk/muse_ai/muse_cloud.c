@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "muse_cloud.h"
+#include "muse_token_portal.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,6 +17,7 @@
 #include "freertos/idf_additions.h"
 #include "freertos/task.h"
 #include "muse_link_setup.h"
+#include "muse_vm_api.h"
 #include "nvs.h"
 
 static const char *TAG = "muse_cloud";
@@ -309,20 +311,29 @@ void muse_cloud_request_sync(void)
 
 bool muse_cloud_set_token(const char *token)
 {
-    if (!s_rt || !token) return false;
+    if (!s_rt || !muse_sdk_token_valid(token)) return false;
     nvs_handle_t h;
-    if (nvs_open(MUSE_NVS_NS, NVS_READWRITE, &h) == ESP_OK) {
-        if (token[0] != '\0') nvs_set_str(h, MUSE_NVS_KEY_TOKEN, token);
-        else nvs_erase_key(h, MUSE_NVS_KEY_TOKEN);
-        nvs_commit(h);
+    esp_err_t err = nvs_open(MUSE_NVS_NS, NVS_READWRITE, &h);
+    if (err == ESP_OK) {
+        err = nvs_set_str(h, MUSE_NVS_KEY_TOKEN, token);
+        if (err == ESP_OK) err = nvs_commit(h);
         nvs_close(h);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "SDK token not stored: %s", esp_err_to_name(err));
+        return false;
     }
     portENTER_CRITICAL(&s_lock);
     strlcpy(s_rt->sdk_token, token, sizeof(s_rt->sdk_token));
-    s_rt->st.token_present = (s_rt->sdk_token[0] != '\0');
-    s_rt->sync_requested = true;
+    s_rt->st.token_present = true;
     portEXIT_CRITICAL(&s_lock);
+    vm_api_set_sdk_token(token);
     return true;
+}
+
+const char *muse_cloud_sdk_token(void)
+{
+    return s_rt && s_rt->sdk_token[0] ? s_rt->sdk_token : NULL;
 }
 
 void muse_cloud_get_status(muse_cloud_status_t *out)
@@ -369,8 +380,9 @@ void muse_cloud_request_sync(void)
 
 bool muse_cloud_set_token(const char *token)
 {
-    s_host_st.token_present = (token && token[0] != '\0');
-    s_host_st.state = s_host_st.token_present ? MUSE_CLOUD_READY : MUSE_CLOUD_NO_TOKEN;
+    if (!muse_sdk_token_valid(token)) return false;
+    s_host_st.token_present = true;
+    s_host_st.state = MUSE_CLOUD_READY;
     return true;
 }
 

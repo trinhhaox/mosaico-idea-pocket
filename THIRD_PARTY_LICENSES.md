@@ -14,6 +14,7 @@ The 4-bit anti-aliased glyph bitmap tables in `main/generated/mp_fonts_data.h` a
   - Distributed as Noto Sans CJK SC by Google and Adobe (https://github.com/notofonts/noto-cjk).
   - Standalone device notice copy: [`device/OFL-NotoSansCJK.txt`](./device/OFL-NotoSansCJK.txt).
   - Also used in subsetted form in `device/NotoSansSC-Idea.otf` (Noto Sans CJK SC Medium v2.004 subset for the IDEA device-side presentation card, distributed under SIL OFL 1.1).
+  - `device/NotoSansSC-Muse.otf` is another subset (Noto Sans SC Regular v2.004) for this branch's community listing, also under SIL OFL 1.1.
 - **Archivo Extended**
   - Copyright 2020 The Archivo Project Authors (https://github.com/Omnibus-Type/Archivo), with **no** Reserved Font Name.
 - **Inter**
@@ -259,13 +260,17 @@ ESP32-S31 firmware builds depend on external repositories and ESP Component Regi
 - **espressif/bmi270_sensor**, **espressif/bmm150** — **BSD-3-Clause** (Bosch Sensortec GmbH).
 - **espressif/cjson**, **espressif/tinyusb**, **espressif/dl_fft** — **MIT License**.
 
+- **Muse Gadget SDK** (<https://github.com/meta/muse-gadget-sdk>, pinned by `tools/fetch_muse_sdk.sh`) — **Apache License 2.0** (Copyright Meta Platforms, Inc. and affiliates). Used by the Muse AI app; `main/apps/desk/muse_ai/muse_avatar_pixel.c` is adapted from it. Its bundled parts linked into firmware builds are:
+  - **lc3fx**, a fixed-point port of Google **liblc3**, and **libsbc** — **Apache License 2.0** (Copyright 2022 Google LLC).
+  - **minimp3** (<https://github.com/lieff/minimp3>) — **CC0 1.0** (public domain dedication).
+
 See each fetched component's `LICENSE` file under `managed_components/` (after running an ESP-IDF configure) for full verbatim terms and transitive notices.
 
 ---
 
 ## 8. Trademark Notice, Network Services & Additional Notes
 
-- **Trademarks**: Espressif, ESP32, ESP-IDF, and Mosaico are trademarks of Espressif Systems (Shanghai) Co., Ltd. Bilibili, Tencent, Apple, iPhone, Android, Discord, WeCom, GitHub, and NASA are trademarks or registered trademarks of their respective owners. Reference to these names does not imply affiliation or endorsement.
+- **Trademarks**: Espressif, ESP32, ESP-IDF, and Mosaico are trademarks of Espressif Systems (Shanghai) Co., Ltd. Bilibili, Tencent, Apple, iPhone, Android, Discord, WeCom, GitHub, NASA, Meta, and Muse are trademarks or registered trademarks of their respective owners. Reference to these names does not imply affiliation or endorsement.
 - **Third-Party Network Services**: Optional online features query independent public APIs (`ipwho.is`, `api.ip.sb`, `get.geojs.io`, `api.ipapi.is`, `api.open-meteo.com`, `air-quality-api.open-meteo.com`, `data-cloud.flightradar24.com`, `opendata.adsb.fi`, `api.bilibili.com`, `qt.gtimg.cn`, `web.ifzq.gtimg.cn`, `smartbox.gtimg.cn`) plus request-scoped XiaoZhi vision URLs. Those services are governed by their respective operators' terms of service and rate limits:
   - **Open-Meteo** (`https://api.open-meteo.com/v1/forecast`, `https://air-quality-api.open-meteo.com/v1/air-quality`): Provides live weather forecasts and air-quality data. Non-commercial free-tier weather data is licensed under CC BY 4.0 (see `https://open-meteo.com/en/terms`); commercial deployments require an Open-Meteo commercial API plan.
   - **Flightradar24 public web feed / `FlightRadarAPI`** (`https://data-cloud.flightradar24.com/zones/fcgi/feed.js`): Follows the public web live-feed request shape documented by the open-source, unofficial `FlightRadarAPI` project (`https://github.com/JeanExtreme002/FlightRadarAPI`) without credentials or bypassing access controls. The upstream project describes itself as educational/unofficial; commercial use must be reviewed against Flightradar24's current terms. The runtime falls back to `adsb.fi` when unavailable.

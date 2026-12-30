@@ -33,6 +33,8 @@ void muse_cloud_deinit(void);
 void muse_cloud_set_wifi_online(bool online);
 void muse_cloud_request_sync(void);
 bool muse_cloud_set_token(const char *token);
+/* The SDK token pairing sends: the stored one, else the build's; NULL when there is none. */
+const char *muse_cloud_sdk_token(void);
 void muse_cloud_get_status(muse_cloud_status_t *out);
 
 #ifdef __cplusplus

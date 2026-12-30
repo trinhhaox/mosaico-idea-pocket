@@ -104,6 +104,9 @@ include("${MOSAICO_IDEA_SDK_ROOT}/cmake/mosaico_retained_recovery_flash_guard.cm
 project(mosaico_mosaico_pocket)
 include("${CMAKE_CURRENT_LIST_DIR}/tools/cmake/muse_gadget_psram.cmake")
 pocket_muse_gadget_psram()
+# littlefs asserts carry __FILE__; keep the builder's home directory out of shared images.
+idf_component_get_property(_littlefs_lib joltwallet__littlefs COMPONENT_LIB)
+target_compile_options(${_littlefs_lib} PRIVATE "-fmacro-prefix-map=${MOSAICO_IDEA_SDK_ROOT}=/SDK")
 
 # Check that this application satisfies the esp-mosaico-utils Recovery
 # contract (layout 2m-v2). Routine installation uses `mosaico.py iris
