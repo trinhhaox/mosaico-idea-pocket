@@ -4,6 +4,7 @@
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
 #include <string.h>
 
 #if defined(ESP_PLATFORM) && defined(MUSE_WAKE_MN7_EN_EMBEDDED) && MUSE_WAKE_MN7_EN_EMBEDDED
@@ -23,7 +24,9 @@ static const char *TAG = "muse_wake";
 extern const uint8_t _binary_mn7_en_3cmd_bin_start[] asm("_binary_mn7_en_3cmd_bin_start");
 extern const uint8_t _binary_mn7_en_3cmd_bin_end[]   asm("_binary_mn7_en_3cmd_bin_end");
 
-#define WAKE_RING_CAP       16384u /* 1.024 s at 16 kHz mono (32 KiB in PSRAM) */
+/* MultiNet7 needs 50-70 ms for each 32 ms chunk here, so the ring must hold a whole phrase while
+ * the detector catches up. */
+#define WAKE_RING_CAP       65536u /* 4.1 s at 16 kHz mono (128 KiB in PSRAM) */
 #define WAKE_RING_MASK      (WAKE_RING_CAP - 1u)
 #define WAKE_TASK_STACK     24576u /* 24 KiB PSRAM stack for MultiNet7 EN + flite_g2p */
 #define WAKE_COOLDOWN_US    2200000LL
@@ -31,7 +34,35 @@ extern const uint8_t _binary_mn7_en_3cmd_bin_end[]   asm("_binary_mn7_en_3cmd_bi
 #define WAKE_MIN_INT_BEFORE 16384u /* Do not start MultiNet7 if internal SRAM is already tight */
 #define WAKE_MIN_INT_AFTER  8192u  /* Abort MultiNet7 if it leaves <8 KiB internal SRAM */
 #define WAKE_VAD_RMS_TH     150    /* Skip MultiNet7 inference in silence to save CPU */
-#define WAKE_ACTIVE_HOLD_US 1800000LL /* Keep MultiNet7 active 1.8 s after last voiced frame */
+#define WAKE_VAD_NOISE_MULT 2.5f   /* Speech stands this far above the room's noise floor */
+#define WAKE_TASK_PRIORITY  6      /* Below mp_audio (7): a phrase must be detected close to real time */
+#define WAKE_HOLD_SAMPLES   16000u /* Feed MultiNet7 1 s of audio past the last voiced frame */
+#define WAKE_PREROLL        5120u  /* 320 ms kept from before the first voiced frame */
+#define WAKE_BACKLOG_MAX    56000u /* 3.5 s: beyond this, drop the old audio in one piece */
+#define WAKE_BACKLOG_KEEP   24000u /* 1.5 s: the newest audio, enough for one phrase */
+
+/* MultiNet7 reports from WAKE_REPORT_PROB up, so near misses reach the log; a phrase wakes Muse
+ * from its own min_prob. The levels come from Vietnamese voices run through the model on the board:
+ * a longer phrase scores lower, yet everyday speech scores it at almost nothing, so its level can
+ * be far lower than the one for "Hi Muse", which everyday speech reaches at up to 0.17. */
+#define WAKE_REPORT_PROB    0.04f
+
+/* Explicit MultiNet7 EN phonemes: avoid flite_g2p expanding "HI" as "Hawaii" (hcWim).
+ * Vietnamese speakers often say "Muse" as "miu", so that ending counts too. */
+static const struct {
+    int id;
+    const char *txt;
+    const char *ph;
+    float min_prob;
+} k_cmds[] = {
+    { MUSE_WAKE_CMD_HI_MUSE,   "HI MUSE",    "hi MYoZ",   0.22f },
+    { MUSE_WAKE_CMD_HI_MUSE,   "HI MEW",     "hi MYo",    0.22f },
+    { MUSE_WAKE_CMD_HEY_MUSE,  "HEY MUSE",   "hd MYoZ",   0.22f },
+    { MUSE_WAKE_CMD_HI_MUSE,   "HI MOSAICO", "hi MbSiKb", 0.04f },
+    { MUSE_WAKE_CMD_HI_MUSE,   "HI SOFIA",   "hi SbFmc",  0.05f },
+    { MUSE_WAKE_CMD_STOP_MUSE, "STOP MUSE",  "STnP MYoZ", 0.42f },
+};
+#define WAKE_PHRASE_COUNT ((int)(sizeof(k_cmds) / sizeof(k_cmds[0])))
 
 static int16_t *s_ring = NULL;
 static _Atomic uint32_t s_wr = 0;
@@ -39,7 +70,9 @@ static _Atomic uint32_t s_rd = 0;
 static _Atomic bool s_paused = false;
 static _Atomic bool s_ready = false;
 static _Atomic bool s_inited = false;
-static _Atomic int64_t s_voice_active_until_us = 0;
+static _Atomic uint32_t s_voice_end = 0; /* Ring position up to which audio is worth detecting */
+static _Atomic uint32_t s_peak_rms = 0;
+static _Atomic uint32_t s_noise_floor = 0; /* For the log; the microphone callback owns the value */
 static TaskHandle_t s_task = NULL;
 static muse_wake_cb_t s_cb = NULL;
 static volatile bool s_wake_psram_only = false;
@@ -97,15 +130,18 @@ static size_t ring_avail(void)
     return (size_t)(wr - rd);
 }
 
+/* Per-utterance figures, touched by the wake task only */
+static uint32_t s_dropped = 0;
+static uint32_t s_chunks = 0;
+static uint32_t s_infer_us = 0;
+static uint32_t s_infer_max_us = 0;
+static uint32_t s_infer_min_us = UINT32_MAX;
+
 static size_t ring_pop(int16_t *out, size_t count)
 {
     uint32_t wr = atomic_load_explicit(&s_wr, memory_order_acquire);
     uint32_t rd = atomic_load_explicit(&s_rd, memory_order_relaxed);
     uint32_t avail = wr - rd;
-    if (avail > WAKE_RING_CAP) {
-        rd = wr - WAKE_RING_CAP;
-        avail = WAKE_RING_CAP;
-    }
     size_t take = avail < count ? (size_t)avail : count;
     for (size_t i = 0; i < take; ++i) {
         out[i] = s_ring[(rd + (uint32_t)i) & WAKE_RING_MASK];
@@ -231,20 +267,14 @@ static void wake_task(void *arg)
         s_wake_psram_only = false;
     }
     if (mn->set_det_threshold) {
-        (void)mn->set_det_threshold(mdata, 0.42f);
+        (void)mn->set_det_threshold(mdata, WAKE_REPORT_PROB);
     }
 
     esp_mn_node_t root = { .phrase = NULL, .next = NULL };
     esp_mn_node_t *tail = &root;
-    /* Explicit MultiNet7 EN phonemes: avoid flite_g2p expanding "HI" as "Hawaii" (hcWim) */
-    static const struct { int id; const char *txt; const char *ph; } k_cmds[] = {
-        { MUSE_WAKE_CMD_HI_MUSE,   "HI MUSE",   "hi MYoZ" },
-        { MUSE_WAKE_CMD_HEY_MUSE,  "HEY MUSE",  "hd MYoZ" },
-        { MUSE_WAKE_CMD_STOP_MUSE, "STOP MUSE", "STnP MYoZ" },
-    };
     int added = 0;
-    for (size_t i = 0; i < sizeof(k_cmds) / sizeof(k_cmds[0]); ++i) {
-        esp_mn_node_t *node = make_cmd_node(mn, mdata, k_cmds[i].id, k_cmds[i].txt, k_cmds[i].ph);
+    for (int i = 0; i < WAKE_PHRASE_COUNT; ++i) {
+        esp_mn_node_t *node = make_cmd_node(mn, mdata, i + 1, k_cmds[i].txt, k_cmds[i].ph);
         if (node) {
             tail->next = node;
             tail = node;
@@ -276,7 +306,7 @@ static void wake_task(void *arg)
     }
 
     atomic_store_explicit(&s_ready, true, memory_order_release);
-    ESP_LOGW(TAG, "Offline wake word ready: \"Hi Muse\" / \"Hey Muse\" (chunk=%d, cmds=%d, free_int=%u, free_psram=%u)",
+    ESP_LOGW(TAG, "Offline wake words ready: \"Hi Sofia\" / \"Hi Mosaico\" / \"Hi Muse\" (chunk=%d, cmds=%d, free_int=%u, free_psram=%u)",
              chunk, added,
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
@@ -301,17 +331,30 @@ static void wake_task(void *arg)
             if (mn->clean) mn->clean(mdata);
         }
 
-        int64_t now_us = esp_timer_get_time();
-        int64_t active_until = atomic_load_explicit(&s_voice_active_until_us, memory_order_acquire);
-        if (now_us > active_until) {
-            /* Keep ~320 ms of pre-roll in ring while skipping neural inference in silence */
-            uint32_t wr = atomic_load_explicit(&s_wr, memory_order_acquire);
-            uint32_t rd = atomic_load_explicit(&s_rd, memory_order_relaxed);
-            if ((wr - rd) > 5120u) {
-                atomic_store_explicit(&s_rd, wr - 5120u, memory_order_release);
+        uint32_t wr = atomic_load_explicit(&s_wr, memory_order_acquire);
+        uint32_t rd = atomic_load_explicit(&s_rd, memory_order_relaxed);
+        if ((wr - rd) > WAKE_BACKLOG_MAX) {
+            /* Long talk: restart on the newest audio, never on a phrase with holes in it */
+            s_dropped += (wr - rd) - WAKE_BACKLOG_KEEP;
+            rd = wr - WAKE_BACKLOG_KEEP;
+            atomic_store_explicit(&s_rd, rd, memory_order_release);
+            if (mn->clean) mn->clean(mdata);
+        }
+        if ((int32_t)(atomic_load_explicit(&s_voice_end, memory_order_acquire) - rd) <= 0) {
+            /* Keep the pre-roll in the ring while skipping neural inference in silence */
+            if ((wr - rd) > WAKE_PREROLL) {
+                atomic_store_explicit(&s_rd, wr - WAKE_PREROLL, memory_order_release);
             }
             if (!was_quiet) {
                 was_quiet = true;
+                ESP_LOGW(TAG, "Heard: chunks=%u infer min=%u avg=%u max=%u us dropped=%u peak_rms=%u floor=%u",
+                         (unsigned)s_chunks, (unsigned)(s_chunks ? s_infer_min_us : 0u),
+                         (unsigned)(s_chunks ? s_infer_us / s_chunks : 0u),
+                         (unsigned)s_infer_max_us, (unsigned)s_dropped,
+                         (unsigned)atomic_exchange_explicit(&s_peak_rms, 0, memory_order_acq_rel),
+                         (unsigned)atomic_load_explicit(&s_noise_floor, memory_order_relaxed));
+                s_chunks = s_infer_us = s_infer_max_us = s_dropped = 0;
+                s_infer_min_us = UINT32_MAX;
                 if (mn->clean) mn->clean(mdata);
             }
             continue;
@@ -322,16 +365,31 @@ static void wake_task(void *arg)
         while (ring_avail() >= (size_t)chunk && processed < 2) {
             if (atomic_load_explicit(&s_paused, memory_order_acquire)) break;
             (void)ring_pop(pcm, (size_t)chunk);
+            int64_t infer_start_us = esp_timer_get_time();
             esp_mn_state_t st = mn->detect(mdata, pcm);
+            uint32_t infer_us = (uint32_t)(esp_timer_get_time() - infer_start_us);
+            s_chunks++;
+            s_infer_us += infer_us;
+            if (infer_us < s_infer_min_us) s_infer_min_us = infer_us;
+            if (infer_us > s_infer_max_us) s_infer_max_us = infer_us;
             processed++;
             if (st == ESP_MN_STATE_DETECTED) {
                 esp_mn_results_t *res = mn->get_results(mdata);
                 int64_t t_us = esp_timer_get_time();
                 if (res && res->num > 0 && t_us >= cooldown_until_us) {
-                    int cid = res->command_id[0];
+                    /* The command ID is the phrase's place in k_cmds, from 1 */
+                    int phrase = res->command_id[0] - 1;
                     float prob = res->prob[0];
+                    if (phrase < 0 || phrase >= WAKE_PHRASE_COUNT) continue;
+                    if (prob < k_cmds[phrase].min_prob) {
+                        ESP_LOGW(TAG, "Wake near miss: '%s' prob=%.2f", k_cmds[phrase].txt, (double)prob);
+                        /* A reported phrase is final: without this the detector stays deaf until it times out */
+                        if (mn->clean) mn->clean(mdata);
+                        continue;
+                    }
+                    int cid = k_cmds[phrase].id;
                     ESP_LOGW(TAG, "WAKE DETECTED: cmd=%d ('%s') prob=%.2f",
-                             cid, res->string, (double)prob);
+                             cid, k_cmds[phrase].txt, (double)prob);
                     cooldown_until_us = t_us + WAKE_COOLDOWN_US;
                     if (s_cb && (cid == MUSE_WAKE_CMD_HI_MUSE ||
                                  cid == MUSE_WAKE_CMD_HEY_MUSE ||
@@ -364,7 +422,7 @@ void muse_wake_hi_init(muse_wake_cb_t cb)
         return;
     }
     if (xTaskCreatePinnedToCoreWithCaps(
-            wake_task, "muse_hi_wake", WAKE_TASK_STACK, NULL, 2,
+            wake_task, "muse_hi_wake", WAKE_TASK_STACK, NULL, WAKE_TASK_PRIORITY,
             &s_task, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
         s_task = NULL;
         ESP_LOGW(TAG, "Failed to create muse_hi_wake task");
@@ -385,10 +443,19 @@ void muse_wake_hi_feed(const int16_t *mono_pcm, size_t sample_count)
         sum_sq += (int64_t)v * v;
         cnt++;
     }
-    if (cnt > 0 && (sum_sq / (int64_t)cnt) >= ((int64_t)WAKE_VAD_RMS_TH * WAKE_VAD_RMS_TH)) {
-        atomic_store_explicit(&s_voice_active_until_us,
-                              esp_timer_get_time() + WAKE_ACTIVE_HOLD_US,
-                              memory_order_release);
+    uint32_t rms = cnt ? (uint32_t)sqrtf((float)sum_sq / (float)cnt) : 0u;
+    /* The floor falls at once and rises about 10% a second, so speech barely moves it */
+    static float s_floor = (float)WAKE_VAD_RMS_TH;
+    if ((float)rms < s_floor) {
+        s_floor += ((float)rms - s_floor) * 0.2f;
+    } else {
+        s_floor += s_floor * 0.1f * (float)sample_count / 16000.0f;
+    }
+    if (s_floor < 20.0f) s_floor = 20.0f;
+    atomic_store_explicit(&s_noise_floor, (uint32_t)s_floor, memory_order_relaxed);
+    bool voiced = rms >= WAKE_VAD_RMS_TH && (float)rms >= s_floor * WAKE_VAD_NOISE_MULT;
+    if (rms > atomic_load_explicit(&s_peak_rms, memory_order_relaxed)) {
+        atomic_store_explicit(&s_peak_rms, rms, memory_order_relaxed);
     }
 
     uint32_t wr = atomic_load_explicit(&s_wr, memory_order_relaxed);
@@ -396,8 +463,17 @@ void muse_wake_hi_feed(const int16_t *mono_pcm, size_t sample_count)
         s_ring[(wr + (uint32_t)i) & WAKE_RING_MASK] = mono_pcm[i];
     }
     atomic_store_explicit(&s_wr, wr + (uint32_t)sample_count, memory_order_release);
+    if (voiced) {
+        atomic_store_explicit(&s_voice_end, wr + (uint32_t)sample_count + WAKE_HOLD_SAMPLES,
+                              memory_order_release);
+    } else if ((int32_t)(wr - atomic_load_explicit(&s_voice_end, memory_order_relaxed)) >
+               (int32_t)WAKE_RING_CAP) {
+        /* Follow the writer through long silence, so the signed distance never wraps */
+        atomic_store_explicit(&s_voice_end, wr - WAKE_RING_CAP, memory_order_release);
+    }
     if (s_task && ring_avail() >= 512u &&
-        esp_timer_get_time() <= atomic_load_explicit(&s_voice_active_until_us, memory_order_relaxed)) {
+        (int32_t)(atomic_load_explicit(&s_voice_end, memory_order_relaxed) -
+                  atomic_load_explicit(&s_rd, memory_order_relaxed)) > 0) {
         xTaskNotifyGive(s_task);
     }
 }

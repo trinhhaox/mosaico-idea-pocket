@@ -126,9 +126,9 @@ static void set_idle_captions(const mp_ctx_t *ctx)
     s_bg.caption_user[0] = '\0';
     snprintf(s_bg.caption_ai, sizeof(s_bg.caption_ai), "%s",
              muse_tr(lang,
-                     "Chạm đúp · Nút AI · Nói \"Hi Muse\"",
-                     "Double-tap · AI key · Say \"Hi Muse\"",
-                     "双击屏幕 · AI键 · 说 \"Hi Muse\""));
+                     "Chạm đúp · Nút AI · Nói \"Hi Sofia\"",
+                     "Double-tap · AI key · Say \"Hi Sofia\"",
+                     "双击屏幕 · AI键 · 说 \"Hi Sofia\""));
 }
 
 static void ensure_init(mp_ctx_t *ctx)
@@ -508,9 +508,9 @@ static void service_tick(mp_ctx_t *ctx, bool visible)
             } else if (!mg_st.subtitle[0]) {
                 snprintf(s_bg.caption_ai, sizeof(s_bg.caption_ai), "%s",
                          mg_st.ptt_ready
-                             ? muse_tr(lang, "Chạm đúp · Nút AI · Nói \"Hi Muse\"",
-                                       "Double-tap · AI key · Say \"Hi Muse\"",
-                                       "双击屏幕 · AI键 · 说 \"Hi Muse\"")
+                             ? muse_tr(lang, "Chạm đúp · Nút AI · Nói \"Hi Sofia\"",
+                                       "Double-tap · AI key · Say \"Hi Sofia\"",
+                                       "双击屏幕 · AI键 · 说 \"Hi Sofia\"")
                              : muse_tr(lang, "Đang xác thực với app Muse...",
                                        "Handshaking with Muse app...",
                                        "正在与 Muse App 握手..."));

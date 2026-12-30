@@ -26,7 +26,7 @@ This is an unofficial project. It is not made, endorsed or supported by Meta or 
 - **Voice note:** hold the AI button.
 - **Languages:** the screens are in English, Vietnamese or Chinese. Tap the language button to change.
 
-You can also try saying "Hi Muse" to start. This is experimental.
+You can also say "Hi Sofia", "Hi Mosaico" or "Hi Muse" to start. This is experimental.
 
 ## What happens to your data
 
