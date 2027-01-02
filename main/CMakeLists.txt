@@ -181,40 +181,14 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
         "${_mosaico_core_binary_dir}/gsp_system/gen/scene0")
     target_compile_definitions(${COMPONENT_LIB} PRIVATE MOSAICO_PRODUCT_SCENE=1)
     add_dependencies(${COMPONENT_LIB} mosaico_system_gsp_bundle)
-    if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/apps/desk/muse_ai/muse_wake_hi.c")
-        # Pack esp-sr MultiNet7 English (mn7_en) into a single binary and embed in main_app
-        # for offline "Hi Muse" / "Hey Muse" wake-word detection without resizing model partition.
-        set(_sr_root "${CMAKE_CURRENT_LIST_DIR}/../managed_components/espressif__esp-sr")
-        set(_mn7_src "${_sr_root}/model/multinet_model/mn7_en")
-        set(_fst_src "${_sr_root}/model/multinet_model/fst")
-        set(_mn7_stage "${CMAKE_CURRENT_BINARY_DIR}/mn7_en_stage")
-        set(_mn7_bin "${CMAKE_CURRENT_BINARY_DIR}/mn7_en_3cmd.bin")
-        if(EXISTS "${_mn7_src}" AND EXISTS "${_fst_src}" AND EXISTS "${_sr_root}/model/pack_model.py")
-            if(NOT EXISTS "${_mn7_bin}")
-                file(REMOVE_RECURSE "${_mn7_stage}")
-                file(MAKE_DIRECTORY "${_mn7_stage}/fst")
-                file(COPY "${_mn7_src}" DESTINATION "${_mn7_stage}")
-                # Minimal 3-command FST avoids allocating 49 default smart-home commands in internal SRAM
-                file(WRITE "${_mn7_stage}/fst/commands_en.txt"
-                    "1,HI MUSE,hi MYoZ\n2,HEY MUSE,hd MYoZ\n3,STOP MUSE,STnP MYoZ\n")
-                file(WRITE "${_mn7_stage}/fst/commands_cn.txt" "")
-                execute_process(
-                    COMMAND python3 "${_sr_root}/model/pack_model.py" -m "${_mn7_stage}" -o "${_mn7_bin}"
-                    RESULT_VARIABLE _mn7_rc)
-                if(NOT _mn7_rc EQUAL 0)
-                    message(FATAL_ERROR "Failed to pack mn7_en+fst model for Hi Muse wake word (rc=${_mn7_rc})")
-                endif()
-            endif()
-            target_add_binary_data(${COMPONENT_LIB} "${_mn7_bin}" BINARY)
-            set_property(SOURCE "${CMAKE_CURRENT_LIST_DIR}/apps/desk/muse_ai/muse_wake_hi.c"
-                         APPEND PROPERTY COMPILE_DEFINITIONS "MUSE_WAKE_MN7_EN_EMBEDDED=1")
-            # Keep MultiNet7's temporary & model allocations in PSRAM so btdm/Wi-Fi never starve internal SRAM
-            target_link_options(${COMPONENT_LIB} INTERFACE
-                "-Wl,--wrap=malloc"
-                "-Wl,--wrap=calloc"
-                "-Wl,--wrap=heap_caps_malloc"
-                "-Wl,--wrap=heap_caps_calloc")
-        endif()
+    if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/apps/desk/muse_ai/muse_wake_hi.c" AND CONFIG_SR_MN_EN_MULTINET7_QUANT)
+        # Keep MultiNet7's temporary & model allocations in PSRAM so btdm/Wi-Fi never starve internal SRAM.
+        # The mn7_en model weights are packaged into the Flash `model` partition via CONFIG_SR_MN_EN_MULTINET7_QUANT.
+        target_link_options(${COMPONENT_LIB} INTERFACE
+            "-Wl,--wrap=malloc"
+            "-Wl,--wrap=calloc"
+            "-Wl,--wrap=heap_caps_malloc"
+            "-Wl,--wrap=heap_caps_calloc")
     endif()
 endif()
 # Off by default: an SDK token is personal, so an image that holds one must never be shared.

@@ -7,7 +7,11 @@
 #include <math.h>
 #include <string.h>
 
-#if defined(ESP_PLATFORM) && defined(MUSE_WAKE_MN7_EN_EMBEDDED) && MUSE_WAKE_MN7_EN_EMBEDDED
+#ifdef ESP_PLATFORM
+#include "sdkconfig.h"
+#endif
+
+#if defined(ESP_PLATFORM) && defined(CONFIG_SR_MN_EN_MULTINET7_QUANT) && CONFIG_SR_MN_EN_MULTINET7_QUANT
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_mn_iface.h"
@@ -21,9 +25,6 @@
 
 static const char *TAG = "muse_wake";
 
-extern const uint8_t _binary_mn7_en_3cmd_bin_start[] asm("_binary_mn7_en_3cmd_bin_start");
-extern const uint8_t _binary_mn7_en_3cmd_bin_end[]   asm("_binary_mn7_en_3cmd_bin_end");
-
 /* MultiNet7 needs 50-70 ms for each 32 ms chunk here, so the ring must hold a whole phrase while
  * the detector catches up. */
 #define WAKE_RING_CAP       65536u /* 4.1 s at 16 kHz mono (128 KiB in PSRAM) */
@@ -33,6 +34,10 @@ extern const uint8_t _binary_mn7_en_3cmd_bin_end[]   asm("_binary_mn7_en_3cmd_bi
 #define WAKE_BOOT_DELAY_MS  12000u /* Wait until Iris, Wi-Fi, mDNS, BLE, and UI finish booting */
 #define WAKE_MIN_INT_BEFORE 16384u /* Do not start MultiNet7 if internal SRAM is already tight */
 #define WAKE_MIN_INT_AFTER  8192u  /* Abort MultiNet7 if it leaves <8 KiB internal SRAM */
+#define WAKE_MIN_PSRAM_BEFORE         3000000u /* ~2.86 MiB free PSRAM required before mn->create() */
+#define WAKE_MIN_PSRAM_BLOCK          393216u  /* 384 KiB largest contiguous PSRAM block required */
+#define WAKE_PSRAM_FULL_WEIGHTS_MIN   6291456u /* 6 MiB free PSRAM after create() for full PSRAM mode */
+#define WAKE_PSRAM_FLASH_FALLBACK_MAX 1048576u /* <1 MiB free PSRAM after create() -> flash mode */
 #define WAKE_VAD_RMS_TH     150    /* Skip MultiNet7 inference in silence to save CPU */
 #define WAKE_VAD_NOISE_MULT 2.5f   /* Speech stands this far above the room's noise floor */
 #define WAKE_TASK_PRIORITY  6      /* Below mp_audio (7): a phrase must be detected close to real time */
@@ -213,22 +218,33 @@ static void wake_task(void *arg)
     vTaskDelay(pdMS_TO_TICKS(WAKE_BOOT_DELAY_MS));
 
     size_t free_int_before = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-    ESP_LOGW(TAG, "Loading MultiNet7 EN (free_int=%u, largest_int=%u, free_psram=%u)",
+    size_t largest_int_before = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+    size_t free_psram_before = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    size_t largest_psram_before = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+    ESP_LOGW(TAG, "Loading MultiNet7 EN (free_int=%u, largest_int=%u, free_psram=%u, largest_psram=%u)",
              (unsigned)free_int_before,
-             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
-             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+             (unsigned)largest_int_before,
+             (unsigned)free_psram_before,
+             (unsigned)largest_psram_before);
     if (free_int_before < WAKE_MIN_INT_BEFORE) {
         ESP_LOGW(TAG, "Skipping MultiNet7 EN: internal SRAM too low (%u < %u)",
                  (unsigned)free_int_before, (unsigned)WAKE_MIN_INT_BEFORE);
         vTaskDeleteWithCaps(NULL);
         return;
     }
+    if (free_psram_before < WAKE_MIN_PSRAM_BEFORE || largest_psram_before < WAKE_MIN_PSRAM_BLOCK) {
+        ESP_LOGW(TAG, "Skipping MultiNet7 EN: PSRAM too low (free=%u < %u or largest=%u < %u)",
+                 (unsigned)free_psram_before, (unsigned)WAKE_MIN_PSRAM_BEFORE,
+                 (unsigned)largest_psram_before, (unsigned)WAKE_MIN_PSRAM_BLOCK);
+        vTaskDeleteWithCaps(NULL);
+        return;
+    }
 
-    s_wake_psram_only = true;
-    srmodel_list_t *models = srmodel_load(_binary_mn7_en_3cmd_bin_start);
-    s_wake_psram_only = false;
+    /* Do not redirect esp_srmodel_init allocations: esp_partition_mmap maps the Flash `model`
+     * partition directly with 0 B PSRAM and shares the static_srmodels singleton via refcount. */
+    srmodel_list_t *models = esp_srmodel_init("model");
     if (!models) {
-        ESP_LOGW(TAG, "srmodel_load(mn7_en) failed");
+        ESP_LOGW(TAG, "esp_srmodel_init(\"model\") failed");
         vTaskDeleteWithCaps(NULL);
         return;
     }
@@ -238,6 +254,7 @@ static void wake_task(void *arg)
     const esp_mn_iface_t *mn = esp_mn_handle_from_name(mn_name);
     if (!mn) {
         ESP_LOGW(TAG, "esp_mn_handle_from_name('%s') returned NULL", mn_name);
+        esp_srmodel_deinit(models);
         vTaskDeleteWithCaps(NULL);
         return;
     }
@@ -247,24 +264,39 @@ static void wake_task(void *arg)
     s_wake_psram_only = false;
     if (!mdata) {
         ESP_LOGW(TAG, "MultiNet7 create('%s') failed", mn_name);
+        esp_srmodel_deinit(models);
         vTaskDeleteWithCaps(NULL);
         return;
     }
     size_t free_int_after = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-    ESP_LOGW(TAG, "MultiNet7 created (free_int=%u, delta=%d)",
-             (unsigned)free_int_after, (int)free_int_before - (int)free_int_after);
+    size_t free_psram_after = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    size_t largest_psram_after = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+    ESP_LOGW(TAG, "MultiNet7 created (free_int=%u delta=%d, free_psram=%u delta=%d, largest_psram=%u)",
+             (unsigned)free_int_after, (int)free_int_before - (int)free_int_after,
+             (unsigned)free_psram_after, (int)free_psram_before - (int)free_psram_after,
+             (unsigned)largest_psram_after);
     if (free_int_after < WAKE_MIN_INT_AFTER) {
         ESP_LOGW(TAG, "Releasing MultiNet7 EN: internal SRAM dropped to %u",
                  (unsigned)free_int_after);
         mn->destroy(mdata);
+        esp_srmodel_deinit(models);
         vTaskDeleteWithCaps(NULL);
         return;
     }
     if (mn->switch_loader_mode) {
-        /* Keep weights in our 32 MB PSRAM for fast inference without flash-cache stalls */
-        s_wake_psram_only = true;
-        (void)mn->switch_loader_mode(mdata, ESP_MN_LOAD_FROM_PSRAM);
-        s_wake_psram_only = false;
+        if (free_psram_after >= WAKE_PSRAM_FULL_WEIGHTS_MIN) {
+            ESP_LOGW(TAG, "MultiNet7 loader mode: ESP_MN_LOAD_FROM_PSRAM");
+            s_wake_psram_only = true;
+            (void)mn->switch_loader_mode(mdata, ESP_MN_LOAD_FROM_PSRAM);
+            s_wake_psram_only = false;
+        } else if (free_psram_after < WAKE_PSRAM_FLASH_FALLBACK_MAX) {
+            ESP_LOGW(TAG, "MultiNet7 loader mode: ESP_MN_LOAD_FROM_FLASH");
+            s_wake_psram_only = true;
+            (void)mn->switch_loader_mode(mdata, ESP_MN_LOAD_FROM_FLASH);
+            s_wake_psram_only = false;
+        } else {
+            ESP_LOGW(TAG, "MultiNet7 loader mode: keeping default ESP_MN_LOAD_FROM_PSRAM_FLASH");
+        }
     }
     if (mn->set_det_threshold) {
         (void)mn->set_det_threshold(mdata, WAKE_REPORT_PROB);
@@ -284,6 +316,7 @@ static void wake_task(void *arg)
     if (added == 0 || !mn->set_speech_commands) {
         ESP_LOGW(TAG, "No wake commands registered");
         mn->destroy(mdata);
+        esp_srmodel_deinit(models);
         vTaskDeleteWithCaps(NULL);
         return;
     }
@@ -301,6 +334,7 @@ static void wake_task(void *arg)
     if (!pcm) {
         ESP_LOGW(TAG, "No PSRAM for MultiNet7 chunk buffer");
         mn->destroy(mdata);
+        esp_srmodel_deinit(models);
         vTaskDeleteWithCaps(NULL);
         return;
     }
